@@ -1,0 +1,45 @@
+{
+  "name": "ledger-journal-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "ledger_user",
+    "database.password": "ledger_pass",
+    "database.dbname": "ledger_db",
+    "database.server.name": "ledger",
+    
+    "topic.prefix": "ledger",
+    "table.include.list": "public.ledger_journal",
+    
+    "plugin.name": "pgoutput",
+    "publication.name": "ledger_publication",
+    "publication.autocreate.mode": "filtered",
+    "slot.name": "ledger_slot",
+    
+    "snapshot.mode": "initial",
+    "tombstones.on.delete": "false",
+    
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "true",
+    
+    "transforms": "unwrap",
+    "transforms.unwrap.type": "io.debezium.transforms.ExtractNewRecordState",
+    "transforms.unwrap.drop.tombstones": "false",
+    "transforms.unwrap.delete.handling.mode": "none",
+    "transforms.unwrap.add.fields": "op,source.ts_ms,source.txId",
+    
+    "decimal.handling.mode": "string",
+    "time.precision.mode": "adaptive_time_microseconds",
+    
+    "heartbeat.interval.ms": "10000",
+    "heartbeat.action.query": "INSERT INTO heartbeat (ts) VALUES (NOW())",
+    
+    "schema.history.internal.kafka.bootstrap.servers": "kafka:9092",
+    "schema.history.internal.kafka.topic": "ledger.schema.history"
+  }
+}

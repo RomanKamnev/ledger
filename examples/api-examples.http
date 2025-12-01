@@ -1,0 +1,38 @@
+### Payment Platform API Examples
+### Use with VS Code REST Client extension or similar
+
+### Variables
+@baseUrl = http://localhost:8081/api/v1
+@idempotencyKey = {{$guid}}
+
+### 1. Simple Transfer
+POST {{baseUrl}}/payments/transfer
+Content-Type: application/json
+
+{
+  "idempotency_key": "txn_{{$timestamp}}",
+  "from_account": "ACC001",
+  "to_account": "ACC002",
+  "amount": 100.00,
+  "currency": "USD",
+  "description": "Payment for services"
+}
+
+### 2. Transfer with Fixed Idempotency Key
+POST {{baseUrl}}/payments/transfer
+Content-Type: application/json
+
+{
+  "idempotency_key": "fixed_key_001",
+  "from_account": "ACC001",
+  "to_account": "ACC002",
+  "amount": 50.00,
+  "currency": "USD",
+  "description": "Test idempotency"
+}
+
+### 3. Health Check
+GET http://localhost:8081/actuator/health
+
+### 4. Prometheus Metrics
+GET http://localhost:8081/actuator/prometheus

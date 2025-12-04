@@ -24,7 +24,7 @@ public class IdempotencyRepository {
             FROM idempotency_store
             WHERE idempotency_key = ?
             """;
-        
+
         return jdbcTemplate.query(sql, rs -> {
             if (rs.next()) {
                 return Optional.of(IdempotencyRecord.builder()
@@ -45,12 +45,12 @@ public class IdempotencyRepository {
             INSERT INTO idempotency_store (idempotency_key, request_hash, response_json, status, created_at, updated_at)
             VALUES (?, ?, '{}', 'PENDING', ?, ?)
             """;
-        
+
         try {
             Instant now = Instant.now();
-            int rows = jdbcTemplate.update(sql, 
-                    idempotencyKey, 
-                    requestHash, 
+            int rows = jdbcTemplate.update(sql,
+                    idempotencyKey,
+                    requestHash,
                     Timestamp.from(now),
                     Timestamp.from(now));
             return rows > 0;

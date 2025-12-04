@@ -1,5 +1,6 @@
 package com.ledger.payments.controller;
 
+import com.ledger.payments.exception.KafkaPublishException;
 import com.ledger.payments.model.TransferRequest;
 import com.ledger.payments.model.TransferResponse;
 import com.ledger.payments.service.PaymentCommandService;
@@ -16,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 @RestController
 @RequestMapping("/api/v1/payments")
@@ -25,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 public class PaymentController {
 
     private final PaymentCommandService paymentCommandService;
+    private static final String GENERIC_ERROR_MESSAGE = "Payment service temporarily unavailable. Please try again later.";
 
     @PostMapping("/transfer")
     @Operation(summary = "Initiate a transfer between accounts",
@@ -48,14 +51,41 @@ public class PaymentController {
         
         return paymentCommandService.sendTransferCommand(request)
                 .thenApply(response -> {
+                    // Map response status to HTTP status codes
                     if ("ACCEPTED".equals(response.getStatus())) {
                         return ResponseEntity.accepted().body(response);
                     } else if ("SERVICE_UNAVAILABLE".equals(response.getStatus())) {
                         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(response);
-                    } else if ("FAILED".equals(response.getStatus())) {
-                        return ResponseEntity.internalServerError().body(response);
                     } else {
-                        return ResponseEntity.badRequest().body(response);
+                        // FIXED: Internal errors should return HTTP 500, not 400
+                        // HTTP 400 implies client error, causing clients to stop retrying
+                        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response);
+                    }
+                })
+                .exceptionally(ex -> {
+                    // CRITICAL: Handle exceptions thrown by PaymentCommandService
+                    // This allows proper error responses when Circuit Breaker is triggered
+                    Throwable cause = ex instanceof CompletionException ? ex.getCause() : ex;
+
+                    log.error("Failed to process transfer request: {}", cause.getMessage(), cause);
+
+                    if (cause instanceof KafkaPublishException kafkaEx) {
+                        // Kafka publish failed - return HTTP 500
+                        TransferResponse errorResponse = TransferResponse.builder()
+                                .transactionId(kafkaEx.getTransactionId())
+                                .idempotencyKey(kafkaEx.getIdempotencyKey())
+                                .status("FAILED")
+                                .message(GENERIC_ERROR_MESSAGE)
+                                .build();
+                        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(errorResponse);
+                    } else {
+                        // Unknown error - return HTTP 500
+                        TransferResponse errorResponse = TransferResponse.builder()
+                                .idempotencyKey(request.getIdempotencyKey())
+                                .status("ERROR")
+                                .message(GENERIC_ERROR_MESSAGE)
+                                .build();
+                        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(errorResponse);
                     }
                 });
     }

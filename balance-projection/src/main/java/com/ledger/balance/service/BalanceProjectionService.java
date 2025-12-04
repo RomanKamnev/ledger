@@ -47,18 +47,28 @@ public class BalanceProjectionService {
         // Get current balance or create new one
         Optional<AccountBalance> currentBalance = balanceRepository.findByAccountId(event.getAccountId());
         
+        AccountBalance balance;
         if (currentBalance.isEmpty()) {
-            // First entry for this account
-            balanceRepository.insertBalance(
+            // First entry for this account. If another thread inserts first, fall through to update path
+            boolean inserted = balanceRepository.insertBalance(
                     event.getAccountId(),
                     balanceDelta,
                     event.getCurrency(),
                     event.getOffset());
-            balanceUpdatesCounter.increment();
-            return;
+
+            if (inserted) {
+                balanceUpdatesCounter.increment();
+                return;
+            }
+
+            // Another thread inserted concurrently; re-read current state and continue with update logic
+            currentBalance = balanceRepository.findByAccountId(event.getAccountId());
+            if (currentBalance.isEmpty()) {
+                throw new IllegalStateException("Failed to load balance after insert race for account " + event.getAccountId());
+            }
         }
-        
-        AccountBalance balance = currentBalance.get();
+
+        balance = currentBalance.get();
         
         // Check if we've already processed this offset (idempotency)
         if (balance.getLastOffset() >= event.getOffset()) {

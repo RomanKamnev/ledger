@@ -89,18 +89,28 @@ public class BalanceRepository {
     
     /**
      * Insert new account balance.
+     *
+     * Returns true if insert succeeded. False indicates another thread inserted first;
+     * caller should re-read and apply the event via update path.
      */
-    public void insertBalance(String accountId, BigDecimal balance, String currency, Long offset) {
+    public boolean insertBalance(String accountId, BigDecimal balance, String currency, Long offset) {
         String sql = """
             INSERT INTO account_balances (account_id, balance, currency, last_offset, updated_at, version)
             VALUES (?, ?, ?, ?, ?, 0)
             ON CONFLICT (account_id) DO NOTHING
             """;
-        
+
         Instant now = Instant.now();
-        jdbcTemplate.update(sql, accountId, balance, currency, offset, Timestamp.from(now));
-        log.info("Inserted new balance for account {}: balance={}, currency={}", 
-                accountId, balance, currency);
+        int rows = jdbcTemplate.update(sql, accountId, balance, currency, offset, Timestamp.from(now));
+
+        if (rows > 0) {
+            log.info("Inserted balance for account {}: balance={}, currency={}, offset={}",
+                    accountId, balance, currency, offset);
+        } else {
+            log.debug("Insert skipped for account {} (row already exists)", accountId);
+        }
+
+        return rows > 0;
     }
     
     /**

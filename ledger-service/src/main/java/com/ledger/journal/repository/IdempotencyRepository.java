@@ -66,7 +66,17 @@ public class IdempotencyRepository {
             SET status = ?, response_json = ?::jsonb, updated_at = ?
             WHERE idempotency_key = ?
             """;
-        
+
         jdbcTemplate.update(sql, status, responseJson, Timestamp.from(Instant.now()), idempotencyKey);
+    }
+
+    public void delete(String idempotencyKey) {
+        String sql = """
+            DELETE FROM idempotency_store
+            WHERE idempotency_key = ?
+            """;
+
+        int rows = jdbcTemplate.update(sql, idempotencyKey);
+        log.debug("Deleted {} idempotency record(s) for key: {}", rows, idempotencyKey);
     }
 }

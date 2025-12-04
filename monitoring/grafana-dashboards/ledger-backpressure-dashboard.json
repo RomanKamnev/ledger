@@ -1,0 +1,266 @@
+{
+  "dashboard": {
+    "title": "Ledger Service - Backpressure Monitoring",
+    "tags": ["ledger", "backpressure", "kafka", "performance"],
+    "timezone": "browser",
+    "schemaVersion": 16,
+    "version": 0,
+    "refresh": "5s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "⚠️ BACKPRESSURE: Kafka Consumer Lag",
+        "type": "graph",
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+        "targets": [
+          {
+            "expr": "kafka_consumer_fetch_manager_records_lag_max{job=\"ledger-service\"}",
+            "legendFormat": "Consumer Lag (messages)",
+            "refId": "A"
+          }
+        ],
+        "yaxes": [
+          {"format": "short", "label": "Messages", "show": true},
+          {"format": "short", "show": false}
+        ],
+        "alert": {
+          "conditions": [
+            {
+              "evaluator": {"params": [1000], "type": "gt"},
+              "operator": {"type": "and"},
+              "query": {"params": ["A", "5m", "now"]},
+              "reducer": {"params": [], "type": "avg"},
+              "type": "query"
+            }
+          ],
+          "executionErrorState": "alerting",
+          "name": "High Kafka Lag",
+          "message": "Kafka consumer lag > 1000 messages. Backpressure not working!"
+        },
+        "thresholds": [
+          {"value": 500, "op": "gt", "color": "yellow"},
+          {"value": 1000, "op": "gt", "color": "red"}
+        ]
+      },
+      {
+        "id": 2,
+        "title": "⚠️ BACKPRESSURE: Thread Pool Queue Size",
+        "type": "graph",
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+        "targets": [
+          {
+            "expr": "executor_queued_tasks{name=\"kafka.consumer.executor\",application=\"ledger-service\"}",
+            "legendFormat": "Queued Tasks",
+            "refId": "A"
+          },
+          {
+            "expr": "50",
+            "legendFormat": "Queue Capacity (max)",
+            "refId": "B"
+          }
+        ],
+        "yaxes": [
+          {"format": "short", "label": "Tasks", "show": true},
+          {"format": "short", "show": false}
+        ],
+        "alert": {
+          "conditions": [
+            {
+              "evaluator": {"params": [40], "type": "gt"},
+              "operator": {"type": "and"},
+              "query": {"params": ["A", "5m", "now"]},
+              "reducer": {"params": [], "type": "avg"},
+              "type": "query"
+            }
+          ],
+          "name": "Thread Pool Queue Nearly Full",
+          "message": "Thread pool queue > 80% full (40/50). CallerRunsPolicy activating soon!"
+        },
+        "thresholds": [
+          {"value": 40, "op": "gt", "color": "yellow"},
+          {"value": 45, "op": "gt", "color": "red"}
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Thread Pool - Active Threads",
+        "type": "graph",
+        "gridPos": {"h": 6, "w": 8, "x": 0, "y": 8},
+        "targets": [
+          {
+            "expr": "executor_active_threads{name=\"kafka.consumer.executor\",application=\"ledger-service\"}",
+            "legendFormat": "Active Threads",
+            "refId": "A"
+          },
+          {
+            "expr": "executor_pool_core_threads{name=\"kafka.consumer.executor\",application=\"ledger-service\"}",
+            "legendFormat": "Core Pool Size",
+            "refId": "B"
+          },
+          {
+            "expr": "executor_pool_max_threads{name=\"kafka.consumer.executor\",application=\"ledger-service\"}",
+            "legendFormat": "Max Pool Size",
+            "refId": "C"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "⚠️ HikariCP Connection Pool Utilization",
+        "type": "gauge",
+        "gridPos": {"h": 6, "w": 8, "x": 8, "y": 8},
+        "targets": [
+          {
+            "expr": "hikaricp_connections_utilization{application=\"ledger-service\"}",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"value": 0, "color": "green"},
+                {"value": 70, "color": "yellow"},
+                {"value": 90, "color": "red"}
+              ]
+            },
+            "max": 100,
+            "min": 0
+          }
+        }
+      },
+      {
+        "id": 5,
+        "title": "Serialization Conflict Rate",
+        "type": "graph",
+        "gridPos": {"h": 6, "w": 8, "x": 16, "y": 8},
+        "targets": [
+          {
+            "expr": "rate(ledger_serialization_conflicts{application=\"ledger-service\"}[1m])",
+            "legendFormat": "Conflicts/sec",
+            "refId": "A"
+          }
+        ],
+        "yaxes": [
+          {"format": "ops", "label": "Conflicts/sec", "show": true},
+          {"format": "short", "show": false}
+        ],
+        "alert": {
+          "conditions": [
+            {
+              "evaluator": {"params": [10], "type": "gt"},
+              "operator": {"type": "and"},
+              "query": {"params": ["A", "5m", "now"]},
+              "reducer": {"params": [], "type": "avg"},
+              "type": "query"
+            }
+          ],
+          "name": "High Serialization Conflict Rate",
+          "message": "Serialization conflicts > 10/min. Consider reducing concurrency!"
+        }
+      },
+      {
+        "id": 6,
+        "title": "Journal Entry Processing Rate",
+        "type": "graph",
+        "gridPos": {"h": 6, "w": 12, "x": 0, "y": 14},
+        "targets": [
+          {
+            "expr": "rate(ledger_journal_entries_total{application=\"ledger-service\"}[1m])",
+            "legendFormat": "Entries/sec",
+            "refId": "A"
+          },
+          {
+            "expr": "rate(ledger_idempotency_hits_total{application=\"ledger-service\"}[1m])",
+            "legendFormat": "Idempotency Hits/sec",
+            "refId": "B"
+          }
+        ]
+      },
+      {
+        "id": 7,
+        "title": "Journal Write Latency (p95, p99)",
+        "type": "graph",
+        "gridPos": {"h": 6, "w": 12, "x": 12, "y": 14},
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(ledger_journal_write_time_bucket{application=\"ledger-service\"}[5m]))",
+            "legendFormat": "p95",
+            "refId": "A"
+          },
+          {
+            "expr": "histogram_quantile(0.99, rate(ledger_journal_write_time_bucket{application=\"ledger-service\"}[5m]))",
+            "legendFormat": "p99",
+            "refId": "B"
+          }
+        ],
+        "yaxes": [
+          {"format": "s", "label": "Latency", "show": true},
+          {"format": "short", "show": false}
+        ]
+      },
+      {
+        "id": 8,
+        "title": "JVM Heap Usage",
+        "type": "graph",
+        "gridPos": {"h": 6, "w": 8, "x": 0, "y": 20},
+        "targets": [
+          {
+            "expr": "jvm_memory_used_bytes{application=\"ledger-service\",area=\"heap\"} / jvm_memory_max_bytes{application=\"ledger-service\",area=\"heap\"} * 100",
+            "legendFormat": "Heap Usage %",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"value": 0, "color": "green"},
+                {"value": 80, "color": "yellow"},
+                {"value": 95, "color": "red"}
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 9,
+        "title": "GC Pause Time (p99)",
+        "type": "graph",
+        "gridPos": {"h": 6, "w": 8, "x": 8, "y": 20},
+        "targets": [
+          {
+            "expr": "rate(jvm_gc_pause_seconds_sum{application=\"ledger-service\"}[5m]) / rate(jvm_gc_pause_seconds_count{application=\"ledger-service\"}[5m])",
+            "legendFormat": "Avg GC Pause",
+            "refId": "A"
+          }
+        ],
+        "yaxes": [
+          {"format": "s", "label": "Pause Time", "show": true},
+          {"format": "short", "show": false}
+        ]
+      },
+      {
+        "id": 10,
+        "title": "System CPU Usage",
+        "type": "graph",
+        "gridPos": {"h": 6, "w": 8, "x": 16, "y": 20},
+        "targets": [
+          {
+            "expr": "system_cpu_usage{application=\"ledger-service\"} * 100",
+            "legendFormat": "CPU Usage %",
+            "refId": "A"
+          }
+        ],
+        "yaxes": [
+          {"format": "percent", "label": "CPU %", "show": true, "max": 100, "min": 0},
+          {"format": "short", "show": false}
+        ]
+      }
+    ]
+  }
+}

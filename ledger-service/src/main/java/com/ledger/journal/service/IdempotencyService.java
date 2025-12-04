@@ -9,6 +9,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -82,8 +84,57 @@ public class IdempotencyService {
      */
     @Transactional(isolation = Isolation.SERIALIZABLE)
     public void markFailed(String idempotencyKey, String errorMessage) {
-        String errorJson = String.format("{\"error\": \"%s\"}", errorMessage);
-        idempotencyRepository.updateStatus(idempotencyKey, "FAILED", errorJson);
-        log.info("Marked idempotency key as failed: {}", idempotencyKey);
+        try {
+            // Use ObjectMapper to safely serialize error message (prevents JSON injection)
+            Map<String, String> errorResponse = new HashMap<>();
+            errorResponse.put("error", errorMessage);
+            errorResponse.put("status", "FAILED");
+            String errorJson = objectMapper.writeValueAsString(errorResponse);
+            idempotencyRepository.updateStatus(idempotencyKey, "FAILED", errorJson);
+            log.info("Marked idempotency key as failed: {}", idempotencyKey);
+        } catch (Exception e) {
+            log.error("Failed to serialize error message", e);
+            // Fallback to safe default
+            idempotencyRepository.updateStatus(idempotencyKey, "FAILED", "{\"error\":\"Serialization failed\"}");
+        }
+    }
+
+    /**
+     * Get status of idempotency record.
+     * Returns PENDING, COMPLETED, FAILED, or null if not found.
+     */
+    @Transactional(isolation = Isolation.SERIALIZABLE, readOnly = true)
+    public String getStatus(String idempotencyKey) {
+        Optional<IdempotencyRecord> existing = idempotencyRepository.findByKey(idempotencyKey);
+        if (existing.isEmpty()) {
+            log.debug("No record found for idempotency key: {}", idempotencyKey);
+            return null;
+        }
+        String status = existing.get().getStatus();
+        log.debug("Status for idempotency key {}: {}", idempotencyKey, status);
+        return status;
+    }
+
+    /**
+     * Clear a failed idempotency record to allow retry.
+     * Only clears if status is FAILED.
+     */
+    @Transactional(isolation = Isolation.SERIALIZABLE)
+    public void clearFailedKey(String idempotencyKey) {
+        Optional<IdempotencyRecord> existing = idempotencyRepository.findByKey(idempotencyKey);
+        if (existing.isEmpty()) {
+            log.warn("Attempted to clear non-existent idempotency key: {}", idempotencyKey);
+            return;
+        }
+
+        IdempotencyRecord record = existing.get();
+        if (!"FAILED".equals(record.getStatus())) {
+            log.warn("Attempted to clear idempotency key with non-FAILED status {}: {}",
+                    record.getStatus(), idempotencyKey);
+            return;
+        }
+
+        idempotencyRepository.delete(idempotencyKey);
+        log.info("Cleared failed idempotency key: {}", idempotencyKey);
     }
 }

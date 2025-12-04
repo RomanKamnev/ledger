@@ -1,0 +1,152 @@
+groups:
+  - name: ledger_backpressure_alerts
+    interval: 30s
+    rules:
+      # CRITICAL: Kafka Consumer Lag
+      - alert: HighKafkaConsumerLag
+        expr: kafka_consumer_fetch_manager_records_lag_max{job="ledger-service"} > 1000
+        for: 5m
+        labels:
+          severity: critical
+          component: kafka-consumer
+        annotations:
+          summary: "Kafka consumer lag is critically high"
+          description: "Ledger service consumer lag is {{ $value }} messages (threshold: 1000). Backpressure mechanism may not be working correctly. Check thread pool queue and processing rate."
+
+      - alert: ModerateKafkaConsumerLag
+        expr: kafka_consumer_fetch_manager_records_lag_max{job="ledger-service"} > 500
+        for: 10m
+        labels:
+          severity: warning
+          component: kafka-consumer
+        annotations:
+          summary: "Kafka consumer lag is elevated"
+          description: "Ledger service consumer lag is {{ $value }} messages (threshold: 500). Monitor backpressure metrics."
+
+      # CRITICAL: Thread Pool Queue
+      - alert: ThreadPoolQueueNearlyFull
+        expr: executor_queued_tasks{name="kafka.consumer.executor",application="ledger-service"} > 40
+        for: 3m
+        labels:
+          severity: critical
+          component: thread-pool
+        annotations:
+          summary: "Thread pool queue is nearly full (backpressure activating)"
+          description: "Kafka consumer thread pool queue has {{ $value }} tasks (capacity: 50). CallerRunsPolicy will activate soon, slowing down Kafka polling. This is normal backpressure behavior."
+
+      - alert: ThreadPoolQueueFull
+        expr: executor_queued_tasks{name="kafka.consumer.executor",application="ledger-service"} >= 50
+        for: 1m
+        labels:
+          severity: critical
+          component: thread-pool
+        annotations:
+          summary: "Thread pool queue is FULL - Backpressure ACTIVE"
+          description: "Thread pool queue is completely full. CallerRunsPolicy is now active, slowing Kafka polling. Check if this persists - may indicate database bottleneck."
+
+      # CRITICAL: HikariCP Connection Pool
+      - alert: HighDatabaseConnectionUsage
+        expr: hikaricp_connections_utilization{application="ledger-service"} > 90
+        for: 5m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Database connection pool utilization is critically high"
+          description: "HikariCP connection pool is {{ $value }}% utilized (threshold: 90%). Database may be bottleneck. Consider increasing pool size or optimizing queries."
+
+      - alert: ModerateDatabaseConnectionUsage
+        expr: hikaricp_connections_utilization{application="ledger-service"} > 70
+        for: 10m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Database connection pool utilization is elevated"
+          description: "HikariCP connection pool is {{ $value }}% utilized. Monitor for further increases."
+
+      # CRITICAL: Serialization Conflicts
+      - alert: HighSerializationConflictRate
+        expr: rate(ledger_serialization_conflicts{application="ledger-service"}[5m]) * 60 > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "High SERIALIZABLE isolation conflict rate"
+          description: "Serialization conflicts are occurring at {{ $value }} per minute (threshold: 10/min). Consider reducing thread pool concurrency from current level."
+
+      - alert: VeryHighSerializationConflictRate
+        expr: rate(ledger_serialization_conflicts{application="ledger-service"}[5m]) * 60 > 30
+        for: 3m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "VERY HIGH serialization conflict rate"
+          description: "Serialization conflicts at {{ $value }}/min. Concurrency is too high for SERIALIZABLE isolation. Reduce thread pool size immediately."
+
+      # Circuit Breaker
+      - alert: CircuitBreakerOpen
+        expr: resilience4j_circuitbreaker_state{name="kafka-producer",state="open",application="payments-api"} == 1
+        for: 1m
+        labels:
+          severity: critical
+          component: circuit-breaker
+        annotations:
+          summary: "Circuit breaker is OPEN"
+          description: "Kafka producer circuit breaker is OPEN in payments-api. Kafka may be down or experiencing issues."
+
+      # Rate Limiter
+      - alert: RateLimitExceeded
+        expr: rate(resilience4j_ratelimiter_available_permissions{name="payment-api",application="payments-api"}[1m]) < 10
+        for: 5m
+        labels:
+          severity: warning
+          component: rate-limiter
+        annotations:
+          summary: "Rate limiter frequently triggered"
+          description: "Payment API rate limiter has < 10 available permits. High request rate sustained."
+
+      # JVM Memory
+      - alert: HighHeapMemoryUsage
+        expr: (jvm_memory_used_bytes{application="ledger-service",area="heap"} / jvm_memory_max_bytes{application="ledger-service",area="heap"}) * 100 > 90
+        for: 5m
+        labels:
+          severity: critical
+          component: jvm
+        annotations:
+          summary: "JVM heap memory usage is critically high"
+          description: "Heap memory usage is {{ $value }}% (threshold: 90%). Risk of OutOfMemoryError. Consider heap dump analysis."
+
+      - alert: HighGCPauseTime
+        expr: rate(jvm_gc_pause_seconds_sum{application="ledger-service"}[5m]) / rate(jvm_gc_pause_seconds_count{application="ledger-service"}[5m]) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          component: jvm
+        annotations:
+          summary: "High GC pause times detected"
+          description: "Average GC pause time is {{ $value }}s (threshold: 0.1s). Application may be experiencing GC pressure."
+
+      # Processing Latency
+      - alert: HighJournalWriteLatency
+        expr: histogram_quantile(0.99, rate(ledger_journal_write_time_bucket{application="ledger-service"}[5m])) > 2
+        for: 10m
+        labels:
+          severity: warning
+          component: performance
+        annotations:
+          summary: "High journal write latency (p99)"
+          description: "99th percentile journal write latency is {{ $value }}s (threshold: 2s). Database or serialization conflicts may be causing slowdown."
+
+      # System Resources
+      - alert: HighSystemCPU
+        expr: system_cpu_usage{application="ledger-service"} * 100 > 80
+        for: 10m
+        labels:
+          severity: warning
+          component: system
+        annotations:
+          summary: "High system CPU usage"
+          description: "System CPU usage is {{ $value }}% (threshold: 80%). May impact performance."

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ledger.payments.model.TransferCommand;
 import com.ledger.payments.model.TransferRequest;
 import com.ledger.payments.model.TransferResponse;
+import io.github.resilience4j.bulkhead.annotation.Bulkhead;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -43,12 +45,21 @@ public class PaymentCommandService {
                 .register(meterRegistry);
     }
     
+    /**
+     * Send transfer command to Kafka with resilience patterns.
+     *
+     * Circuit Breaker: Opens after 50% failures in 10 requests, closes after 30s
+     * Bulkhead: Limits to 50 concurrent operations
+     * Fallback: Returns SERVICE_UNAVAILABLE when circuit is open
+     */
+    @CircuitBreaker(name = "kafka-producer", fallbackMethod = "fallbackSendCommand")
+    @Bulkhead(name = "payment-operations")
     public CompletableFuture<TransferResponse> sendTransferCommand(TransferRequest request) {
         try {
             // Generate unique IDs
             String commandId = UUID.randomUUID().toString();
             String transactionId = UUID.randomUUID().toString();
-            
+
             // Create command
             TransferCommand command = TransferCommand.builder()
                     .commandId(commandId)
@@ -62,14 +73,14 @@ public class PaymentCommandService {
                     .requestedAt(Instant.now())
                     .requestHash(calculateRequestHash(request))
                     .build();
-            
+
             log.info("Sending transfer command: commandId={}, transactionId={}, idempotencyKey={}",
                     commandId, transactionId, request.getIdempotencyKey());
-            
+
             // Send to Kafka
-            CompletableFuture<SendResult<String, TransferCommand>> future = 
+            CompletableFuture<SendResult<String, TransferCommand>> future =
                     kafkaTemplate.send(TRANSFER_COMMAND_TOPIC, request.getIdempotencyKey(), command);
-            
+
             return future.handle((result, ex) -> {
                 if (ex != null) {
                     log.error("Failed to send transfer command: {}", ex.getMessage(), ex);
@@ -93,7 +104,7 @@ public class PaymentCommandService {
                             .build();
                 }
             });
-            
+
         } catch (Exception e) {
             log.error("Error processing transfer request: {}", e.getMessage(), e);
             commandsFailedCounter.increment();
@@ -105,6 +116,28 @@ public class PaymentCommandService {
                             .build()
             );
         }
+    }
+
+    /**
+     * Fallback method when Circuit Breaker is OPEN.
+     * Returns SERVICE_UNAVAILABLE to client for immediate retry.
+     */
+    private CompletableFuture<TransferResponse> fallbackSendCommand(
+            TransferRequest request,
+            Exception ex) {
+
+        log.error("Circuit breaker OPEN or Bulkhead FULL, rejecting request: idempotencyKey={}, error={}",
+                request.getIdempotencyKey(), ex.getMessage());
+
+        commandsFailedCounter.increment();
+
+        return CompletableFuture.completedFuture(
+                TransferResponse.builder()
+                        .idempotencyKey(request.getIdempotencyKey())
+                        .status("SERVICE_UNAVAILABLE")
+                        .message("Payment service temporarily unavailable. Please retry in 30 seconds.")
+                        .build()
+        );
     }
     
     private String calculateRequestHash(TransferRequest request) {

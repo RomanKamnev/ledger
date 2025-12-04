@@ -7,13 +7,16 @@ import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.*;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ThreadPoolExecutor;
 
 @Configuration
 public class KafkaConfig {
@@ -39,17 +42,41 @@ public class KafkaConfig {
     }
     
     @Bean
+    public AsyncTaskExecutor kafkaConsumerExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        // Core pool size = 3 for SERIALIZABLE isolation (low concurrency to minimize conflicts)
+        executor.setCorePoolSize(3);
+        executor.setMaxPoolSize(5);
+        // Queue capacity = 50 for backpressure (CallerRunsPolicy will slow down polling when full)
+        executor.setQueueCapacity(50);
+        executor.setThreadNamePrefix("kafka-consumer-");
+
+        // CRITICAL: CallerRunsPolicy provides backpressure mechanism
+        // When queue is full, consumer thread processes message itself, slowing down Kafka polling
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setAwaitTerminationSeconds(60);
+        executor.initialize();
+        return executor;
+    }
+
+    @Bean
     public ConcurrentKafkaListenerContainerFactory<String, String> kafkaListenerContainerFactory() {
         ConcurrentKafkaListenerContainerFactory<String, String> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory());
-        
+
+        // BACKPRESSURE: Concurrency = 3 (low for SERIALIZABLE isolation to minimize serialization conflicts)
+        factory.setConcurrency(3);
+
+        // BACKPRESSURE: Thread pool executor with bounded queue
+        factory.getContainerProperties().setListenerTaskExecutor(kafkaConsumerExecutor());
+
         // Manual acknowledgment for exactly-once semantics
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL);
-        
+
         // Error handling
         factory.setCommonErrorHandler(new org.springframework.kafka.listener.DefaultErrorHandler());
-        
+
         return factory;
     }
     
@@ -59,12 +86,17 @@ public class KafkaConfig {
         configProps.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         configProps.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         configProps.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JsonSerializer.class);
-        
+
         // Idempotence and ordering
         configProps.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
         configProps.put(ProducerConfig.ACKS_CONFIG, "all");
-        configProps.put(ProducerConfig.RETRIES_CONFIG, Integer.MAX_VALUE);
-        
+
+        // CRITICAL: Limited retries to prevent infinite blocking (was: Integer.MAX_VALUE)
+        configProps.put(ProducerConfig.RETRIES_CONFIG, 3);
+        configProps.put(ProducerConfig.RETRY_BACKOFF_MS_CONFIG, 100);
+        configProps.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 30000);
+        configProps.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 120000);
+
         return new DefaultKafkaProducerFactory<>(configProps);
     }
     

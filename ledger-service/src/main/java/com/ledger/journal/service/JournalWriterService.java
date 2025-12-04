@@ -7,10 +7,13 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.retry.annotation.Backoff;
+import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.SQLException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -26,7 +29,7 @@ public class JournalWriterService {
     
     private final JournalRepository journalRepository;
     private final IdempotencyService idempotencyService;
-    private final KafkaTemplate<String, Map<String, Object>> kafkaTemplate;
+    private final OutboxService outboxService;
     private final ObjectMapper objectMapper;
     
     private final Counter journalEntriesCounter;
@@ -37,12 +40,12 @@ public class JournalWriterService {
     public JournalWriterService(
             JournalRepository journalRepository,
             IdempotencyService idempotencyService,
-            KafkaTemplate<String, Map<String, Object>> kafkaTemplate,
+            OutboxService outboxService,
             ObjectMapper objectMapper,
             MeterRegistry meterRegistry) {
         this.journalRepository = journalRepository;
         this.idempotencyService = idempotencyService;
-        this.kafkaTemplate = kafkaTemplate;
+        this.outboxService = outboxService;
         this.objectMapper = objectMapper;
         
         this.journalEntriesCounter = Counter.builder("ledger.journal.entries")
@@ -66,30 +69,58 @@ public class JournalWriterService {
     public void processTransferCommand(TransferCommand command) {
         log.info("Processing transfer command: transactionId={}, idempotencyKey={}",
                 command.getTransactionId(), command.getIdempotencyKey());
-        
+
         // Check idempotency first
         Optional<String> cachedResponse = idempotencyService.checkIdempotency(
-                command.getIdempotencyKey(), 
+                command.getIdempotencyKey(),
                 command.getRequestHash());
-        
+
         if (cachedResponse.isPresent()) {
             log.info("Duplicate request detected, skipping: {}", command.getIdempotencyKey());
             idempotencyHitsCounter.increment();
             return;
         }
-        
-        // Try to register idempotency key
+
+        // Try to register idempotency key atomically
         if (!idempotencyService.registerIdempotencyKey(
-                command.getIdempotencyKey(), 
+                command.getIdempotencyKey(),
                 command.getRequestHash())) {
-            log.warn("Failed to register idempotency key (race condition), will retry check");
-            // Another process might be processing this, check again
+            log.warn("Idempotency key already registered, checking status: {}",
+                    command.getIdempotencyKey());
+            idempotencyHitsCounter.increment();
+
+            // Wait briefly for first request to complete
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
             cachedResponse = idempotencyService.checkIdempotency(
-                    command.getIdempotencyKey(), 
+                    command.getIdempotencyKey(),
                     command.getRequestHash());
+
             if (cachedResponse.isPresent()) {
-                idempotencyHitsCounter.increment();
+                log.info("First request completed successfully, returning cached result");
                 return;
+            }
+
+            // Check actual status to decide whether to retry
+            String status = idempotencyService.getStatus(command.getIdempotencyKey());
+
+            if ("FAILED".equals(status)) {
+                // First attempt failed - clear and retry
+                log.warn("First request failed, clearing and retrying: {}", command.getIdempotencyKey());
+                idempotencyService.clearFailedKey(command.getIdempotencyKey());
+                // Fall through to retry logic below
+            } else if ("PENDING".equals(status)) {
+                // Still in progress - skip duplicate
+                log.warn("First request still pending, skipping duplicate: {}", command.getIdempotencyKey());
+                return;
+            } else {
+                // Unknown or null status
+                log.error("Unknown status for idempotency key: {}", command.getIdempotencyKey());
+                throw new IllegalStateException("Another instance is processing this request");
             }
         }
         
@@ -131,7 +162,21 @@ public class JournalWriterService {
     
     /**
      * Write journal entry with SERIALIZABLE isolation and publish event.
+     *
+     * CRITICAL: @Retryable automatically retries on SERIALIZABLE isolation conflicts.
+     * This is necessary because concurrent transactions with SERIALIZABLE isolation
+     * can cause serialization failures that require retry.
      */
+    @Retryable(
+        value = {
+            org.springframework.dao.CannotAcquireLockException.class,
+            org.springframework.dao.DeadlockLoserDataAccessException.class,
+            org.springframework.dao.TransientDataAccessException.class,
+            SQLException.class
+        },
+        maxAttempts = 3,
+        backoff = @Backoff(delay = 100, multiplier = 2, maxDelay = 500)
+    )
     @Transactional(isolation = Isolation.SERIALIZABLE)
     protected void writeJournalEntryWithRetry(TransferCommand command) {
         Timer.Sample sample = Timer.start();
@@ -164,19 +209,24 @@ public class JournalWriterService {
             
             // Mark as completed
             idempotencyService.markCompleted(command.getIdempotencyKey(), response);
-            
-            // Publish event
-            publishLedgerPostedEvent(command, offsets);
-            
-            sample.stop(journalWriteTimer);
-            
+
+            // Publish event to outbox (within same transaction)
+            publishLedgerPostedEventToOutbox(command, offsets);
+
         } catch (Exception e) {
             log.error("Error writing journal entry", e);
             throw e;
+        } finally {
+            // Always stop timer to avoid memory leak
+            sample.stop(journalWriteTimer);
         }
     }
     
-    private void publishLedgerPostedEvent(TransferCommand command, long[] offsets) {
+    /**
+     * Publish ledger posted event to outbox table (Transactional Outbox Pattern).
+     * Event will be published to Kafka by Debezium CDC.
+     */
+    private void publishLedgerPostedEventToOutbox(TransferCommand command, long[] offsets) {
         Map<String, Object> event = new HashMap<>();
         event.put("transaction_id", command.getTransactionId());
         event.put("idempotency_key", command.getIdempotencyKey());
@@ -188,8 +238,18 @@ public class JournalWriterService {
         event.put("credit_offset", offsets[1]);
         event.put("status", "POSTED");
         event.put("posted_at", System.currentTimeMillis());
-        
-        kafkaTemplate.send(LEDGER_POSTED_TOPIC, command.getTransactionId(), event);
-        log.info("Published ledger.posted event for transaction: {}", command.getTransactionId());
+
+        // Publish to outbox within same transaction
+        outboxService.publishEvent(
+                "LEDGER",                       // aggregateType
+                command.getTransactionId(),     // aggregateId
+                "LedgerPosted",                 // eventType
+                LEDGER_POSTED_TOPIC,            // topic
+                command.getTransactionId(),     // kafkaKey (for partitioning)
+                event,                          // payload
+                command.getIdempotencyKey()     // idempotencyKey
+        );
+
+        log.info("Published ledger.posted event to outbox: transaction={}", command.getTransactionId());
     }
 }

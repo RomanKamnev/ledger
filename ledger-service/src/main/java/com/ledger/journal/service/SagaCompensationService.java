@@ -6,7 +6,6 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +30,7 @@ public class SagaCompensationService {
     private final JdbcTemplate jdbcTemplate;
     private final JournalRepository journalRepository;
     private final IdempotencyService idempotencyService;
-    private final KafkaTemplate<String, Map<String, Object>> kafkaTemplate;
+    private final OutboxService outboxService;
     private final ObjectMapper objectMapper;
     
     private final Counter compensationsCounter;
@@ -41,13 +40,13 @@ public class SagaCompensationService {
             JdbcTemplate jdbcTemplate,
             JournalRepository journalRepository,
             IdempotencyService idempotencyService,
-            KafkaTemplate<String, Map<String, Object>> kafkaTemplate,
+            OutboxService outboxService,
             ObjectMapper objectMapper,
             MeterRegistry meterRegistry) {
         this.jdbcTemplate = jdbcTemplate;
         this.journalRepository = journalRepository;
         this.idempotencyService = idempotencyService;
-        this.kafkaTemplate = kafkaTemplate;
+        this.outboxService = outboxService;
         this.objectMapper = objectMapper;
         
         this.compensationsCounter = Counter.builder("saga.compensations")
@@ -72,25 +71,74 @@ public class SagaCompensationService {
             String amount,
             String currency,
             String reason) {
-        
+
         log.info("Starting compensation for SAGA {}: originalTx={}, reason={}",
                 sagaId, originalTransactionId, reason);
-        
+
         try {
             // Create compensation transaction ID
             UUID compensationTxId = UUID.randomUUID();
             String compensationIdempotencyKey = "COMP_" + idempotencyKey;
-            
-            // Register compensation in SAGA state
-            registerSagaCompensation(sagaId, originalTransactionId, compensationTxId.toString(), reason);
-            
+
+            // Calculate deterministic hash based on compensation payload (not reason!)
+            // Reason is human-readable text that can vary; hash must be deterministic
+            String compensationHash = calculateCompensationHash(
+                    sagaId, originalTransactionId, fromAccount, toAccount, amount, currency);
+
             // Check if already compensated (idempotency)
-            if (idempotencyService.checkIdempotency(compensationIdempotencyKey, reason).isPresent()) {
+            var cachedResponse = idempotencyService.checkIdempotency(
+                    compensationIdempotencyKey, compensationHash);
+            if (cachedResponse.isPresent()) {
                 log.info("Compensation already executed: {}", compensationIdempotencyKey);
                 return;
             }
-            
-            idempotencyService.registerIdempotencyKey(compensationIdempotencyKey, reason);
+
+            // Try to register compensation atomically
+            if (!idempotencyService.registerIdempotencyKey(compensationIdempotencyKey, compensationHash)) {
+                // Compensation key already exists - need to check its status
+                log.warn("Compensation key already registered, checking status: {}", compensationIdempotencyKey);
+
+                // Wait briefly for first compensation to complete
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+
+                // Check status of existing compensation
+                cachedResponse = idempotencyService.checkIdempotency(
+                        compensationIdempotencyKey, compensationHash);
+
+                if (cachedResponse.isPresent()) {
+                    // Compensation completed successfully - return cached result
+                    log.info("First compensation completed successfully, returning cached result");
+                    return;
+                }
+
+                // cachedResponse is empty - this means status is PENDING or FAILED
+                // We need to check which one to decide whether to retry
+                String status = idempotencyService.getStatus(compensationIdempotencyKey);
+
+                if ("FAILED".equals(status)) {
+                    // First compensation attempt failed - we should retry
+                    // Clear the failed record and proceed with retry
+                    log.warn("First compensation failed, clearing failed record and retrying");
+                    idempotencyService.clearFailedKey(compensationIdempotencyKey);
+                    // Fall through to retry logic below
+                } else if ("PENDING".equals(status)) {
+                    // First compensation still in progress - this is a duplicate in-flight request
+                    // Do NOT proceed to avoid double-compensation
+                    log.warn("First compensation still pending, skipping duplicate in-flight request");
+                    return;
+                } else {
+                    // Unknown status - should not happen, but log and skip
+                    log.error("Unknown compensation status: {}, skipping", status);
+                    return;
+                }
+            }
+
+            // Register compensation in SAGA state
+            registerSagaCompensation(sagaId, originalTransactionId, compensationTxId.toString(), reason);
             
             // Create reverse journal entries
             // Original: DEBIT fromAccount, CREDIT toAccount
@@ -118,22 +166,30 @@ public class SagaCompensationService {
             
             log.info("Compensation completed: sagaId={}, compensationTx={}, offsets=[{}, {}]",
                     sagaId, compensationTxId, offsets[0], offsets[1]);
-            
-            // Publish compensation event
-            publishCompensationEvent(sagaId, compensationTxId.toString(), originalTransactionId, 
-                    fromAccount, toAccount, amount, currency, offsets);
-            
+
             // Mark idempotency as completed
             Map<String, Object> response = new HashMap<>();
             response.put("saga_id", sagaId);
             response.put("compensation_tx_id", compensationTxId.toString());
             response.put("status", "COMPENSATED");
             idempotencyService.markCompleted(compensationIdempotencyKey, response);
+
+            // Publish compensation event to outbox (within same transaction)
+            publishCompensationEventToOutbox(sagaId, compensationTxId.toString(), originalTransactionId,
+                    fromAccount, toAccount, amount, currency, offsets, compensationIdempotencyKey);
             
         } catch (Exception e) {
             log.error("Compensation failed for SAGA {}: {}", sagaId, e.getMessage(), e);
             compensationFailuresCounter.increment();
-            
+
+            // Mark idempotency as failed to prevent record from staying in PENDING forever
+            String compensationIdempotencyKey = "COMP_" + idempotencyKey;
+            try {
+                idempotencyService.markFailed(compensationIdempotencyKey, e.getMessage());
+            } catch (Exception markFailedException) {
+                log.error("Failed to mark compensation as failed: {}", markFailedException.getMessage());
+            }
+
             logCompensation(
                     sagaId,
                     originalTransactionId,
@@ -141,7 +197,7 @@ public class SagaCompensationService {
                     null,
                     null,
                     "FAILED");
-            
+
             throw new RuntimeException("Compensation failed", e);
         }
     }
@@ -193,7 +249,11 @@ public class SagaCompensationService {
                 Timestamp.from(Instant.now()));
     }
     
-    private void publishCompensationEvent(
+    /**
+     * Publish compensation event to outbox table (Transactional Outbox Pattern).
+     * Event will be published to Kafka by Debezium CDC.
+     */
+    private void publishCompensationEventToOutbox(
             String sagaId,
             String compensationTxId,
             String originalTxId,
@@ -201,8 +261,9 @@ public class SagaCompensationService {
             String toAccount,
             String amount,
             String currency,
-            long[] offsets) {
-        
+            long[] offsets,
+            String compensationIdempotencyKey) {
+
         Map<String, Object> event = new HashMap<>();
         event.put("saga_id", sagaId);
         event.put("compensation_tx_id", compensationTxId);
@@ -215,8 +276,47 @@ public class SagaCompensationService {
         event.put("credit_offset", offsets[1]);
         event.put("status", "COMPENSATED");
         event.put("compensated_at", System.currentTimeMillis());
-        
-        kafkaTemplate.send(COMPENSATION_TOPIC, sagaId, event);
-        log.info("Published compensation event for SAGA: {}", sagaId);
+
+        // Publish to outbox within same transaction
+        outboxService.publishEvent(
+                "SAGA_COMPENSATION",                // aggregateType
+                sagaId,                             // aggregateId
+                "SagaCompensated",                  // eventType
+                COMPENSATION_TOPIC,                 // topic
+                sagaId,                             // kafkaKey (for partitioning)
+                event,                              // payload
+                compensationIdempotencyKey          // idempotencyKey
+        );
+
+        log.info("Published compensation event to outbox for SAGA: {}", sagaId);
+    }
+
+    /**
+     * Calculate deterministic hash for compensation based on actual payload.
+     * This ensures that the same compensation request (regardless of reason text)
+     * produces the same hash.
+     */
+    private String calculateCompensationHash(
+            String sagaId,
+            String originalTransactionId,
+            String fromAccount,
+            String toAccount,
+            String amount,
+            String currency) {
+        try {
+            String payload = String.format("%s:%s:%s:%s:%s:%s",
+                    sagaId,
+                    originalTransactionId,
+                    fromAccount,
+                    toAccount,
+                    amount,
+                    currency);
+
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(hash);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to calculate compensation hash", e);
+        }
     }
 }

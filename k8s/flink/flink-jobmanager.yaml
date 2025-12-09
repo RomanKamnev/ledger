@@ -1,0 +1,138 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: flink-jobmanager
+  namespace: ledger-platform
+  labels:
+    app: flink
+    component: jobmanager
+spec:
+  type: ClusterIP
+  ports:
+  - name: rpc
+    port: 6123
+  - name: ui
+    port: 8081
+  - name: blob
+    port: 6124
+  - name: metrics
+    port: 9249
+  selector:
+    app: flink
+    component: jobmanager
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flink-jobmanager-ui
+  namespace: ledger-platform
+  labels:
+    app: flink
+    component: jobmanager
+spec:
+  type: NodePort
+  ports:
+  - name: ui
+    port: 8081
+    targetPort: 8081
+    nodePort: 30081
+  selector:
+    app: flink
+    component: jobmanager
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flink-jobmanager
+  namespace: ledger-platform
+  labels:
+    app: flink
+    component: jobmanager
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: flink
+      component: jobmanager
+  template:
+    metadata:
+      labels:
+        app: flink
+        component: jobmanager
+    spec:
+      containers:
+      - name: jobmanager
+        image: flink-cdc-pipeline:latest
+        imagePullPolicy: IfNotPresent
+        args: ["jobmanager"]
+        ports:
+        - containerPort: 6123
+          name: rpc
+        - containerPort: 6124
+          name: blob
+        - containerPort: 8081
+          name: ui
+        - containerPort: 9249
+          name: metrics
+        env:
+        - name: JOB_MANAGER_RPC_ADDRESS
+          value: "flink-jobmanager"
+        - name: PG_HOST
+          value: "postgres"
+        - name: PG_PORT
+          value: "5432"
+        - name: PG_DATABASE
+          value: "ledger"
+        - name: PG_USER
+          value: "ledger_user"
+        - name: PG_PASSWORD
+          value: "ledger_password"
+        - name: PG_SCHEMA
+          value: "public"
+        - name: PG_TABLE
+          value: "ledger_entries"
+        - name: CRDB_URL
+          value: "jdbc:postgresql://cockroachdb-public:26257/ledger_read?sslmode=disable"
+        - name: CRDB_USER
+          value: "root"
+        - name: CRDB_PASSWORD
+          value: ""
+        - name: CHECKPOINT_PATH
+          value: "file:///opt/flink/checkpoints"
+        livenessProbe:
+          tcpSocket:
+            port: 6123
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          tcpSocket:
+            port: 6123
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: 2
+            memory: 2Gi
+        volumeMounts:
+        - name: flink-config-volume
+          mountPath: /opt/flink/conf
+        - name: checkpoint-storage
+          mountPath: /opt/flink/checkpoints
+        - name: savepoint-storage
+          mountPath: /opt/flink/savepoints
+      volumes:
+      - name: flink-config-volume
+        configMap:
+          name: flink-config
+          items:
+          - key: flink-conf.yaml
+            path: flink-conf.yaml
+          - key: log4j-console.properties
+            path: log4j-console.properties
+      - name: checkpoint-storage
+        emptyDir: {}
+      - name: savepoint-storage
+        emptyDir: {}

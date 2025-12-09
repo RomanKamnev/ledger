@@ -1,0 +1,125 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: crdb-init-sql
+  namespace: ledger-platform
+data:
+  init.sql: |
+    -- CockroachDB Read-Side Schema Initialization
+    CREATE DATABASE IF NOT EXISTS ledger_read;
+    USE ledger_read;
+
+    CREATE TABLE IF NOT EXISTS account_balances (
+        account_id UUID PRIMARY KEY,
+        available_balance DECIMAL(19,4) NOT NULL DEFAULT 0,
+        pending_balance DECIMAL(19,4) NOT NULL DEFAULT 0,
+        reserved_balance DECIMAL(19,4) NOT NULL DEFAULT 0,
+        last_entry_id BIGINT NOT NULL,
+        last_updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        version BIGINT NOT NULL DEFAULT 0,
+        INDEX idx_last_updated (last_updated_at DESC),
+        INDEX idx_version (version DESC)
+    );
+
+    CREATE TABLE IF NOT EXISTS account_summaries (
+        account_id UUID PRIMARY KEY,
+        account_type VARCHAR(50) NOT NULL,
+        currency VARCHAR(3) NOT NULL DEFAULT 'USD',
+        status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+        total_debits DECIMAL(19,4) NOT NULL DEFAULT 0,
+        total_credits DECIMAL(19,4) NOT NULL DEFAULT 0,
+        transaction_count BIGINT NOT NULL DEFAULT 0,
+        first_transaction_at TIMESTAMP,
+        last_transaction_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        INDEX idx_account_type (account_type),
+        INDEX idx_currency (currency),
+        INDEX idx_status (status)
+    );
+
+    CREATE TABLE IF NOT EXISTS transaction_history (
+        transaction_id UUID PRIMARY KEY,
+        account_id UUID NOT NULL,
+        entry_id BIGINT NOT NULL,
+        transaction_type VARCHAR(50) NOT NULL,
+        amount DECIMAL(19,4) NOT NULL,
+        balance_after DECIMAL(19,4) NOT NULL,
+        counterparty_account_id UUID,
+        idempotency_key UUID,
+        description TEXT,
+        metadata JSONB,
+        created_at TIMESTAMP NOT NULL,
+        INDEX idx_account_created (account_id, created_at DESC),
+        INDEX idx_idempotency (idempotency_key),
+        INDEX idx_entry (entry_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_status (
+        payment_id UUID PRIMARY KEY,
+        idempotency_key UUID UNIQUE NOT NULL,
+        source_account_id UUID NOT NULL,
+        destination_account_id UUID NOT NULL,
+        amount DECIMAL(19,4) NOT NULL,
+        currency VARCHAR(3) NOT NULL DEFAULT 'USD',
+        status VARCHAR(20) NOT NULL,
+        saga_state VARCHAR(50),
+        debit_entry_id BIGINT,
+        credit_entry_id BIGINT,
+        failure_reason TEXT,
+        created_at TIMESTAMP NOT NULL,
+        updated_at TIMESTAMP NOT NULL,
+        completed_at TIMESTAMP,
+        INDEX idx_source_account (source_account_id, created_at DESC),
+        INDEX idx_destination_account (destination_account_id, created_at DESC),
+        INDEX idx_status (status),
+        INDEX idx_idempotency (idempotency_key),
+        INDEX idx_created (created_at DESC)
+    );
+
+    CREATE TABLE IF NOT EXISTS cdc_offsets (
+        source_name VARCHAR(100) PRIMARY KEY,
+        offset_data JSONB NOT NULL,
+        last_updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: crdb-schema-init
+  namespace: ledger-platform
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      initContainers:
+      - name: wait-for-crdb
+        image: cockroachdb/cockroach:v23.2.0
+        command:
+        - /bin/bash
+        - -c
+        - |
+          until /cockroach/cockroach sql --insecure --host=cockroachdb-public --execute="SELECT 1;" 2>/dev/null; do
+            echo "Waiting for CockroachDB to be ready..."
+            sleep 5
+          done
+          echo "CockroachDB is ready!"
+      containers:
+      - name: schema-init
+        image: cockroachdb/cockroach:v23.2.0
+        command:
+        - /bin/bash
+        - -c
+        - |
+          /cockroach/cockroach sql \
+            --insecure \
+            --host=cockroachdb-public \
+            --file=/sql/init.sql
+          echo "Schema initialized successfully!"
+        volumeMounts:
+        - name: init-sql
+          mountPath: /sql
+      volumes:
+      - name: init-sql
+        configMap:
+          name: crdb-init-sql

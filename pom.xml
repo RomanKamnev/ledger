@@ -17,6 +17,7 @@
         <module>payments-api</module>
         <module>ledger-service</module>
         <module>balance-projection</module>
+        <module>flink-cdc-pipeline</module>
     </modules>
 
     <properties>

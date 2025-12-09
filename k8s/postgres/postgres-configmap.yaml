@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-config
+  namespace: ledger-platform
+data:
+  POSTGRES_DB: ledger_db
+  POSTGRES_USER: ledger_user
+  POSTGRES_PASSWORD: ledger_pass
+  POSTGRES_INITDB_ARGS: "-c wal_level=logical"

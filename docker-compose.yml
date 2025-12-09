@@ -193,6 +193,11 @@ services:
       SPRING_PROFILES_ACTIVE: docker
     ports:
       - "8081:8081"
+      - "9991:9991"  # JMX port
+    volumes:
+      - ./jfr-recordings/payments-api:/app/jfr
+      - ./heap-dumps/payments-api:/app/heapdumps
+      - ./logs/payments-api:/app/logs
     networks:
       - ledger-network
     healthcheck:
@@ -219,6 +224,11 @@ services:
       SPRING_PROFILES_ACTIVE: docker
     ports:
       - "8082:8082"
+      - "9992:9992"  # JMX port
+    volumes:
+      - ./jfr-recordings/ledger-service:/app/jfr
+      - ./heap-dumps/ledger-service:/app/heapdumps
+      - ./logs/ledger-service:/app/logs
     networks:
       - ledger-network
     healthcheck:
@@ -247,6 +257,11 @@ services:
       SPRING_PROFILES_ACTIVE: docker
     ports:
       - "8084:8084"
+      - "9993:9993"  # JMX port
+    volumes:
+      - ./jfr-recordings/balance-projection:/app/jfr
+      - ./heap-dumps/balance-projection:/app/heapdumps
+      - ./logs/balance-projection:/app/logs
     networks:
       - ledger-network
     healthcheck:

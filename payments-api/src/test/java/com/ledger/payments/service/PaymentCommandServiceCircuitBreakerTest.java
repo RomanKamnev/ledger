@@ -194,10 +194,7 @@ class PaymentCommandServiceCircuitBreakerTest {
             SendResult<String, TransferCommand> sendResult =
                 (SendResult<String, TransferCommand>) org.mockito.Mockito.mock(SendResult.class);
             org.apache.kafka.clients.producer.RecordMetadata metadata =
-                new org.apache.kafka.clients.producer.RecordMetadata(
-                    new org.apache.kafka.common.TopicPartition("test-topic", 0),
-                    0L, 0L, 0L, 0, 0
-                );
+                org.mockito.Mockito.mock(org.apache.kafka.clients.producer.RecordMetadata.class);
             when(sendResult.getRecordMetadata()).thenReturn(metadata);
             return sendResult;
         }

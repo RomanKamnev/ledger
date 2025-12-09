@@ -1,0 +1,443 @@
+# Application-Level Sharding with Free CockroachDB
+# Deploy 3 independent CRDB clusters (one per region)
+# Application routes requests based on account region
+
+---
+# US-EAST-1 CRDB Cluster (Shard 1)
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb-shard-us-east1
+  namespace: ledger-platform
+  labels:
+    app: cockroachdb
+    shard: us-east1
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+  - port: 26257
+    name: grpc
+  - port: 8080
+    name: http
+  selector:
+    app: cockroachdb
+    shard: us-east1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb-public-us-east1
+  namespace: ledger-platform
+  labels:
+    app: cockroachdb
+    shard: us-east1
+spec:
+  type: ClusterIP
+  ports:
+  - port: 26257
+    name: grpc
+  - port: 8080
+    name: http
+  selector:
+    app: cockroachdb
+    shard: us-east1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cockroachdb-shard-us-east1
+  namespace: ledger-platform
+spec:
+  serviceName: cockroachdb-shard-us-east1
+  replicas: 3
+  selector:
+    matchLabels:
+      app: cockroachdb
+      shard: us-east1
+  template:
+    metadata:
+      labels:
+        app: cockroachdb
+        shard: us-east1
+        region: us-east1
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: cockroachdb
+                  shard: us-east1
+              topologyKey: kubernetes.io/hostname
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+              - key: topology.kubernetes.io/region
+                operator: In
+                values:
+                - us-east1
+
+      containers:
+      - name: cockroachdb
+        image: cockroachdb/cockroach:v23.2.0
+        ports:
+        - containerPort: 26257
+          name: grpc
+        - containerPort: 8080
+          name: http
+
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 5
+
+        readinessProbe:
+          httpGet:
+            path: /health?ready=1
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 5
+
+        resources:
+          requests:
+            cpu: "1"
+            memory: "2Gi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
+
+        env:
+        - name: COCKROACH_CHANNEL
+          value: kubernetes-insecure
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+
+        command:
+        - /bin/bash
+        - -ecx
+        - |
+          exec /cockroach/cockroach start \
+            --logtostderr \
+            --insecure \
+            --advertise-host=$(POD_NAME).cockroachdb-shard-us-east1 \
+            --http-addr=0.0.0.0 \
+            --locality=region=us-east1 \
+            --join=cockroachdb-shard-us-east1-0.cockroachdb-shard-us-east1,cockroachdb-shard-us-east1-1.cockroachdb-shard-us-east1,cockroachdb-shard-us-east1-2.cockroachdb-shard-us-east1 \
+            --cache=25% \
+            --max-sql-memory=25% \
+            --store=/cockroach/cockroach-data
+
+        volumeMounts:
+        - name: datadir
+          mountPath: /cockroach/cockroach-data
+
+  volumeClaimTemplates:
+  - metadata:
+      name: datadir
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Gi
+
+---
+# US-WEST-1 CRDB Cluster (Shard 2)
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb-shard-us-west1
+  namespace: ledger-platform
+  labels:
+    app: cockroachdb
+    shard: us-west1
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+  - port: 26257
+    name: grpc
+  - port: 8080
+    name: http
+  selector:
+    app: cockroachdb
+    shard: us-west1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb-public-us-west1
+  namespace: ledger-platform
+  labels:
+    app: cockroachdb
+    shard: us-west1
+spec:
+  type: ClusterIP
+  ports:
+  - port: 26257
+    name: grpc
+  - port: 8080
+    name: http
+  selector:
+    app: cockroachdb
+    shard: us-west1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cockroachdb-shard-us-west1
+  namespace: ledger-platform
+spec:
+  serviceName: cockroachdb-shard-us-west1
+  replicas: 3
+  selector:
+    matchLabels:
+      app: cockroachdb
+      shard: us-west1
+  template:
+    metadata:
+      labels:
+        app: cockroachdb
+        shard: us-west1
+        region: us-west1
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: cockroachdb
+                  shard: us-west1
+              topologyKey: kubernetes.io/hostname
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+              - key: topology.kubernetes.io/region
+                operator: In
+                values:
+                - us-west1
+
+      containers:
+      - name: cockroachdb
+        image: cockroachdb/cockroach:v23.2.0
+        ports:
+        - containerPort: 26257
+        - containerPort: 8080
+
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 5
+
+        readinessProbe:
+          httpGet:
+            path: /health?ready=1
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 5
+
+        resources:
+          requests:
+            cpu: "1"
+            memory: "2Gi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
+
+        env:
+        - name: COCKROACH_CHANNEL
+          value: kubernetes-insecure
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+
+        command:
+        - /bin/bash
+        - -ecx
+        - |
+          exec /cockroach/cockroach start \
+            --logtostderr \
+            --insecure \
+            --advertise-host=$(POD_NAME).cockroachdb-shard-us-west1 \
+            --http-addr=0.0.0.0 \
+            --locality=region=us-west1 \
+            --join=cockroachdb-shard-us-west1-0.cockroachdb-shard-us-west1,cockroachdb-shard-us-west1-1.cockroachdb-shard-us-west1,cockroachdb-shard-us-west1-2.cockroachdb-shard-us-west1 \
+            --cache=25% \
+            --max-sql-memory=25% \
+            --store=/cockroach/cockroach-data
+
+        volumeMounts:
+        - name: datadir
+          mountPath: /cockroach/cockroach-data
+
+  volumeClaimTemplates:
+  - metadata:
+      name: datadir
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Gi
+
+---
+# EU-WEST-1 CRDB Cluster (Shard 3)
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb-shard-eu-west1
+  namespace: ledger-platform
+  labels:
+    app: cockroachdb
+    shard: eu-west1
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+  - port: 26257
+    name: grpc
+  - port: 8080
+    name: http
+  selector:
+    app: cockroachdb
+    shard: eu-west1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb-public-eu-west1
+  namespace: ledger-platform
+  labels:
+    app: cockroachdb
+    shard: eu-west1
+spec:
+  type: ClusterIP
+  ports:
+  - port: 26257
+    name: grpc
+  - port: 8080
+    name: http
+  selector:
+    app: cockroachdb
+    shard: eu-west1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cockroachdb-shard-eu-west1
+  namespace: ledger-platform
+spec:
+  serviceName: cockroachdb-shard-eu-west1
+  replicas: 3
+  selector:
+    matchLabels:
+      app: cockroachdb
+      shard: eu-west1
+  template:
+    metadata:
+      labels:
+        app: cockroachdb
+        shard: eu-west1
+        region: eu-west1
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: cockroachdb
+                  shard: eu-west1
+              topologyKey: kubernetes.io/hostname
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+              - key: topology.kubernetes.io/region
+                operator: In
+                values:
+                - eu-west1
+
+      containers:
+      - name: cockroachdb
+        image: cockroachdb/cockroach:v23.2.0
+        ports:
+        - containerPort: 26257
+        - containerPort: 8080
+
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 5
+
+        readinessProbe:
+          httpGet:
+            path: /health?ready=1
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 5
+
+        resources:
+          requests:
+            cpu: "1"
+            memory: "2Gi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
+
+        env:
+        - name: COCKROACH_CHANNEL
+          value: kubernetes-insecure
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+
+        command:
+        - /bin/bash
+        - -ecx
+        - |
+          exec /cockroach/cockroach start \
+            --logtostderr \
+            --insecure \
+            --advertise-host=$(POD_NAME).cockroachdb-shard-eu-west1 \
+            --http-addr=0.0.0.0 \
+            --locality=region=eu-west1 \
+            --join=cockroachdb-shard-eu-west1-0.cockroachdb-shard-eu-west1,cockroachdb-shard-eu-west1-1.cockroachdb-shard-eu-west1,cockroachdb-shard-eu-west1-2.cockroachdb-shard-eu-west1 \
+            --cache=25% \
+            --max-sql-memory=25% \
+            --store=/cockroach/cockroach-data
+
+        volumeMounts:
+        - name: datadir
+          mountPath: /cockroach/cockroach-data
+
+  volumeClaimTemplates:
+  - metadata:
+      name: datadir
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Gi

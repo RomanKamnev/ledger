@@ -1,0 +1,348 @@
+# Flink TaskManagers with geo-distribution for low-latency CRDB writes
+# Each region has TaskManagers co-located with CRDB nodes
+
+---
+# US-EAST-1 TaskManagers
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flink-taskmanager-us-east1
+  namespace: ledger-platform
+  labels:
+    app: flink
+    component: taskmanager
+    region: us-east1
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: flink
+      component: taskmanager
+      region: us-east1
+  template:
+    metadata:
+      labels:
+        app: flink
+        component: taskmanager
+        region: us-east1
+    spec:
+      affinity:
+        # Co-locate with CRDB nodes in same region for low latency
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: cockroachdb
+                  region: us-east1
+              topologyKey: topology.kubernetes.io/zone
+
+        # Spread across zones
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 50
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: flink
+                  component: taskmanager
+                  region: us-east1
+              topologyKey: topology.kubernetes.io/zone
+
+        # Force to us-east1 region
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: topology.kubernetes.io/region
+                operator: In
+                values:
+                - us-east1
+
+      containers:
+      - name: taskmanager
+        image: flink-cdc-pipeline:latest
+        imagePullPolicy: IfNotPresent
+        args: ["taskmanager"]
+        ports:
+        - containerPort: 6122
+          name: rpc
+        - containerPort: 9249
+          name: metrics
+
+        env:
+        - name: JOB_MANAGER_RPC_ADDRESS
+          value: "flink-jobmanager"
+        - name: TASK_MANAGER_NUMBER_OF_TASK_SLOTS
+          value: "4"
+        - name: FLINK_REGION
+          value: "us-east1"
+        # Use regional CRDB endpoint for low latency
+        - name: CRDB_URL
+          value: "jdbc:postgresql://cockroachdb-us-east1:26257/ledger_read?sslmode=disable&options=-clocality=region%3Dus-east1"
+
+        resources:
+          requests:
+            cpu: "2"
+            memory: "4Gi"
+          limits:
+            cpu: "4"
+            memory: "8Gi"
+
+        livenessProbe:
+          tcpSocket:
+            port: 6122
+          initialDelaySeconds: 30
+          periodSeconds: 10
+
+        readinessProbe:
+          tcpSocket:
+            port: 6122
+          initialDelaySeconds: 10
+          periodSeconds: 5
+
+        volumeMounts:
+        - name: flink-config-volume
+          mountPath: /opt/flink/conf
+        - name: checkpoint-storage
+          mountPath: /opt/flink/checkpoints
+        - name: rocksdb-storage
+          mountPath: /tmp/flink-rocksdb
+
+      volumes:
+      - name: flink-config-volume
+        configMap:
+          name: flink-config
+      - name: checkpoint-storage
+        emptyDir: {}
+      - name: rocksdb-storage
+        emptyDir: {}
+
+---
+# US-WEST-1 TaskManagers
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flink-taskmanager-us-west1
+  namespace: ledger-platform
+  labels:
+    app: flink
+    component: taskmanager
+    region: us-west1
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: flink
+      component: taskmanager
+      region: us-west1
+  template:
+    metadata:
+      labels:
+        app: flink
+        component: taskmanager
+        region: us-west1
+    spec:
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: cockroachdb
+                  region: us-west1
+              topologyKey: topology.kubernetes.io/zone
+
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 50
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: flink
+                  component: taskmanager
+                  region: us-west1
+              topologyKey: topology.kubernetes.io/zone
+
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: topology.kubernetes.io/region
+                operator: In
+                values:
+                - us-west1
+
+      containers:
+      - name: taskmanager
+        image: flink-cdc-pipeline:latest
+        imagePullPolicy: IfNotPresent
+        args: ["taskmanager"]
+        ports:
+        - containerPort: 6122
+          name: rpc
+        - containerPort: 9249
+          name: metrics
+
+        env:
+        - name: JOB_MANAGER_RPC_ADDRESS
+          value: "flink-jobmanager"
+        - name: TASK_MANAGER_NUMBER_OF_TASK_SLOTS
+          value: "4"
+        - name: FLINK_REGION
+          value: "us-west1"
+        - name: CRDB_URL
+          value: "jdbc:postgresql://cockroachdb-us-west1:26257/ledger_read?sslmode=disable&options=-clocality=region%3Dus-west1"
+
+        resources:
+          requests:
+            cpu: "2"
+            memory: "4Gi"
+          limits:
+            cpu: "4"
+            memory: "8Gi"
+
+        livenessProbe:
+          tcpSocket:
+            port: 6122
+          initialDelaySeconds: 30
+          periodSeconds: 10
+
+        readinessProbe:
+          tcpSocket:
+            port: 6122
+          initialDelaySeconds: 10
+          periodSeconds: 5
+
+        volumeMounts:
+        - name: flink-config-volume
+          mountPath: /opt/flink/conf
+        - name: checkpoint-storage
+          mountPath: /opt/flink/checkpoints
+        - name: rocksdb-storage
+          mountPath: /tmp/flink-rocksdb
+
+      volumes:
+      - name: flink-config-volume
+        configMap:
+          name: flink-config
+      - name: checkpoint-storage
+        emptyDir: {}
+      - name: rocksdb-storage
+        emptyDir: {}
+
+---
+# EU-WEST-1 TaskManagers
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flink-taskmanager-eu-west1
+  namespace: ledger-platform
+  labels:
+    app: flink
+    component: taskmanager
+    region: eu-west1
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: flink
+      component: taskmanager
+      region: eu-west1
+  template:
+    metadata:
+      labels:
+        app: flink
+        component: taskmanager
+        region: eu-west1
+    spec:
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: cockroachdb
+                  region: eu-west1
+              topologyKey: topology.kubernetes.io/zone
+
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 50
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: flink
+                  component: taskmanager
+                  region: eu-west1
+              topologyKey: topology.kubernetes.io/zone
+
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: topology.kubernetes.io/region
+                operator: In
+                values:
+                - eu-west1
+
+      containers:
+      - name: taskmanager
+        image: flink-cdc-pipeline:latest
+        imagePullPolicy: IfNotPresent
+        args: ["taskmanager"]
+        ports:
+        - containerPort: 6122
+          name: rpc
+        - containerPort: 9249
+          name: metrics
+
+        env:
+        - name: JOB_MANAGER_RPC_ADDRESS
+          value: "flink-jobmanager"
+        - name: TASK_MANAGER_NUMBER_OF_TASK_SLOTS
+          value: "4"
+        - name: FLINK_REGION
+          value: "eu-west1"
+        - name: CRDB_URL
+          value: "jdbc:postgresql://cockroachdb-eu-west1:26257/ledger_read?sslmode=disable&options=-clocality=region%3Deu-west1"
+
+        resources:
+          requests:
+            cpu: "2"
+            memory: "4Gi"
+          limits:
+            cpu: "4"
+            memory: "8Gi"
+
+        livenessProbe:
+          tcpSocket:
+            port: 6122
+          initialDelaySeconds: 30
+          periodSeconds: 10
+
+        readinessProbe:
+          tcpSocket:
+            port: 6122
+          initialDelaySeconds: 10
+          periodSeconds: 5
+
+        volumeMounts:
+        - name: flink-config-volume
+          mountPath: /opt/flink/conf
+        - name: checkpoint-storage
+          mountPath: /opt/flink/checkpoints
+        - name: rocksdb-storage
+          mountPath: /tmp/flink-rocksdb
+
+      volumes:
+      - name: flink-config-volume
+        configMap:
+          name: flink-config
+      - name: checkpoint-storage
+        emptyDir: {}
+      - name: rocksdb-storage
+        emptyDir: {}

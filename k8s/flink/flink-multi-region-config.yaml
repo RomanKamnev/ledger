@@ -1,0 +1,143 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flink-config-multi-region
+  namespace: ledger-platform
+data:
+  flink-conf.yaml: |+
+    # Flink Configuration for Multi-Region Deployment
+
+    # JobManager (single, in primary region)
+    jobmanager.rpc.address: flink-jobmanager
+    jobmanager.rpc.port: 6123
+    jobmanager.memory.process.size: 2048m
+    jobmanager.memory.jvm-overhead.max: 512m
+
+    # TaskManager (distributed across regions)
+    taskmanager.memory.process.size: 4096m
+    taskmanager.memory.managed.size: 1024m
+    taskmanager.memory.jvm-overhead.max: 768m
+    taskmanager.numberOfTaskSlots: 4
+    taskmanager.rpc.port: 6122
+
+    # Parallelism
+    parallelism.default: 9  # 3 regions × 3 TaskManagers
+
+    # High Availability (disabled for now, can enable with ZK)
+    high-availability: NONE
+
+    # State Backend
+    state.backend: rocksdb
+    state.backend.incremental: true
+    state.backend.rocksdb.localdir: /tmp/flink-rocksdb
+
+    # Checkpointing with S3 (cross-region accessible)
+    execution.checkpointing.interval: 60s
+    execution.checkpointing.mode: EXACTLY_ONCE
+    execution.checkpointing.timeout: 15min
+    execution.checkpointing.min-pause: 30s
+    execution.checkpointing.max-concurrent-checkpoints: 1
+    execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+
+    # S3 Configuration for cross-region checkpoints
+    # Replace with your S3 bucket (or GCS/Azure Blob)
+    state.checkpoints.dir: s3://ledger-flink-checkpoints-global/checkpoints
+    state.savepoints.dir: s3://ledger-flink-checkpoints-global/savepoints
+
+    # S3 settings
+    s3.access-key: YOUR_ACCESS_KEY
+    s3.secret-key: YOUR_SECRET_KEY
+    s3.endpoint: https://s3.amazonaws.com
+    # Enable multi-part upload for large state
+    s3.upload.max-concurrent-uploads: 4
+
+    # Restart Strategy
+    restart-strategy: fixed-delay
+    restart-strategy.fixed-delay.attempts: 10
+    restart-strategy.fixed-delay.delay: 30s
+
+    # Network buffer tuning for cross-region
+    taskmanager.network.memory.fraction: 0.2
+    taskmanager.network.memory.min: 128mb
+    taskmanager.network.memory.max: 512mb
+
+    # Networking
+    rest.port: 8081
+    rest.address: 0.0.0.0
+
+    # Metrics with region labels
+    metrics.reporter.prom.class: org.apache.flink.metrics.prometheus.PrometheusReporter
+    metrics.reporter.prom.port: 9249
+    metrics.scope.tm: <tm_id>.<region>
+
+    # Query optimization for geo-distributed writes
+    table.exec.sink.upsert-materialize: NONE
+    table.optimizer.distinct-agg.split.enabled: true
+
+    # Classloader
+    classloader.resolve-order: child-first
+    classloader.check-leaked-classloader: false
+
+  log4j-console.properties: |+
+    rootLogger.level = INFO
+    rootLogger.appenderRef.console.ref = ConsoleAppender
+
+    appender.console.name = ConsoleAppender
+    appender.console.type = CONSOLE
+    appender.console.layout.type = PatternLayout
+    appender.console.layout.pattern = %d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%t] %c{1} - %m%n
+
+    logger.akka.name = akka
+    logger.akka.level = INFO
+
+    logger.kafka.name= org.apache.kafka
+    logger.kafka.level = INFO
+
+    logger.flink.name = org.apache.flink
+    logger.flink.level = INFO
+
+    logger.ledger.name = com.ledger
+    logger.ledger.level = DEBUG
+
+  core-site.xml: |+
+    <?xml version="1.0"?>
+    <configuration>
+      <!-- S3 Configuration for Flink -->
+      <property>
+        <name>fs.s3a.access.key</name>
+        <value>YOUR_ACCESS_KEY</value>
+      </property>
+      <property>
+        <name>fs.s3a.secret.key</name>
+        <value>YOUR_SECRET_KEY</value>
+      </property>
+      <property>
+        <name>fs.s3a.endpoint</name>
+        <value>s3.amazonaws.com</value>
+      </property>
+      <property>
+        <name>fs.s3a.path.style.access</name>
+        <value>true</value>
+      </property>
+      <property>
+        <name>fs.s3a.impl</name>
+        <value>org.apache.hadoop.fs.s3a.S3AFileSystem</value>
+      </property>
+      <!-- Enable fast upload for checkpoints -->
+      <property>
+        <name>fs.s3a.fast.upload</name>
+        <value>true</value>
+      </property>
+      <property>
+        <name>fs.s3a.fast.upload.buffer</name>
+        <value>disk</value>
+      </property>
+      <property>
+        <name>fs.s3a.multipart.size</name>
+        <value>104857600</value> <!-- 100MB -->
+      </property>
+      <property>
+        <name>fs.s3a.connection.maximum</name>
+        <value>100</value>
+      </property>
+    </configuration>

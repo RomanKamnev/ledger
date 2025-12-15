@@ -65,4 +65,14 @@ spring:
 
 crdb:
   datasource:
-    url: jdbc:postgresql://cockroachdb-public:26257/ledger_read?sslmode=disable
+    url: jdbc:postgresql://cockroachdb-public-us-east1:26257/ledger_read?sslmode=disable
+
+---
+spring:
+  config:
+    activate:
+      on-profile: k8s
+
+crdb:
+  datasource:
+    url: jdbc:postgresql://cockroachdb-public-us-east1:26257/ledger_read?sslmode=disable

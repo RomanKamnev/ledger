@@ -5,6 +5,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 
 import javax.sql.DataSource;
 import java.util.HashMap;
@@ -29,6 +30,7 @@ import java.util.UUID;
  * - Application complexity
  */
 @Configuration
+@Profile("sharded-crdb")
 @Slf4j
 public class ShardedCrdbConfig {
 

@@ -43,7 +43,7 @@ run_spike_test() {
     echo ""
 
     cd "$LOAD_TESTS_DIR"
-    mvn gatling:test -Dgatling.simulationClass=simulations.SpikeTest
+    echo "2" | mvn gatling:test -Pspike
 
     log_success "Spike Test completed"
     show_report
@@ -54,7 +54,7 @@ run_stress_test() {
     echo ""
 
     cd "$LOAD_TESTS_DIR"
-    mvn gatling:test -Dgatling.simulationClass=simulations.StressTest
+    echo "3" | mvn gatling:test -Pstress
 
     log_success "Stress Test completed"
     show_report
@@ -65,7 +65,7 @@ run_load_test() {
     echo ""
 
     cd "$LOAD_TESTS_DIR"
-    mvn gatling:test -Dgatling.simulationClass=simulations.PaymentLoadTest
+    echo "1" | mvn gatling:test -Pload
 
     log_success "Load Test completed"
     show_report
@@ -76,7 +76,7 @@ run_idempotency_test() {
     echo ""
 
     cd "$LOAD_TESTS_DIR"
-    mvn gatling:test -Dgatling.simulationClass=simulations.IdempotencyTest
+    echo "0" | mvn gatling:test -Pidempotency
 
     log_success "Idempotency Test completed"
     show_report

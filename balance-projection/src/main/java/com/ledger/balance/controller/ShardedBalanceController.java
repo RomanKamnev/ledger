@@ -4,6 +4,7 @@ import com.ledger.balance.config.ShardedCrdbConfig.ShardResolver;
 import com.ledger.balance.config.ShardedCrdbConfig.ShardRouter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +21,7 @@ import java.util.stream.Collectors;
  * Routes queries to appropriate CRDB shard based on account ID.
  */
 @RestController
+@Profile("sharded-crdb")
 @RequestMapping("/api/v1/balance/sharded")
 @RequiredArgsConstructor
 @Slf4j

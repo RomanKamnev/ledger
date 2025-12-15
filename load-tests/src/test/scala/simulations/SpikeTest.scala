@@ -54,27 +54,13 @@ class SpikeTest extends Simulation {
     }
 
   setUp(
-    // Normal baseline load
+    // Combined spike scenario with multiple phases
     spikeScenario.inject(
-      constantUsersPerSec(10).during(30.seconds)
-    ),
-
-    // Sudden spike to 500 users
-    spikeScenario.inject(
-      nothingFor(30.seconds),
-      atOnceUsers(500)  // Instant spike - tests circuit breaker and pool exhaustion
-    ),
-
-    // Recovery period with lower load
-    spikeScenario.inject(
-      nothingFor(35.seconds),
-      constantUsersPerSec(20).during(30.seconds)
-    ),
-
-    // Second spike (test if system recovered)
-    spikeScenario.inject(
-      nothingFor(65.seconds),
-      atOnceUsers(300)
+      constantUsersPerSec(10).during(30.seconds),  // Baseline
+      atOnceUsers(500),                             // Spike 1
+      nothingFor(5.seconds),
+      constantUsersPerSec(20).during(30.seconds),  // Recovery
+      atOnceUsers(300)                              // Spike 2
     ),
 
     // Concurrent connections test (pool exhaustion)

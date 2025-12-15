@@ -51,7 +51,7 @@ metadata:
   namespace: ledger-platform
 spec:
   serviceName: cockroachdb-shard-us-east1
-  replicas: 3
+  replicas: 1
   selector:
     matchLabels:
       app: cockroachdb
@@ -132,7 +132,7 @@ spec:
             --advertise-host=$(POD_NAME).cockroachdb-shard-us-east1 \
             --http-addr=0.0.0.0 \
             --locality=region=us-east1 \
-            --join=cockroachdb-shard-us-east1-0.cockroachdb-shard-us-east1,cockroachdb-shard-us-east1-1.cockroachdb-shard-us-east1,cockroachdb-shard-us-east1-2.cockroachdb-shard-us-east1 \
+            --join=cockroachdb-shard-us-east1-0.cockroachdb-shard-us-east1 \
             --cache=25% \
             --max-sql-memory=25% \
             --store=/cockroach/cockroach-data
@@ -199,7 +199,7 @@ metadata:
   namespace: ledger-platform
 spec:
   serviceName: cockroachdb-shard-us-west1
-  replicas: 3
+  replicas: 1
   selector:
     matchLabels:
       app: cockroachdb
@@ -236,7 +236,9 @@ spec:
         image: cockroachdb/cockroach:v23.2.0
         ports:
         - containerPort: 26257
+          name: grpc
         - containerPort: 8080
+          name: http
 
         livenessProbe:
           httpGet:
@@ -278,7 +280,7 @@ spec:
             --advertise-host=$(POD_NAME).cockroachdb-shard-us-west1 \
             --http-addr=0.0.0.0 \
             --locality=region=us-west1 \
-            --join=cockroachdb-shard-us-west1-0.cockroachdb-shard-us-west1,cockroachdb-shard-us-west1-1.cockroachdb-shard-us-west1,cockroachdb-shard-us-west1-2.cockroachdb-shard-us-west1 \
+            --join=cockroachdb-shard-us-west1-0.cockroachdb-shard-us-west1 \
             --cache=25% \
             --max-sql-memory=25% \
             --store=/cockroach/cockroach-data
@@ -345,7 +347,7 @@ metadata:
   namespace: ledger-platform
 spec:
   serviceName: cockroachdb-shard-eu-west1
-  replicas: 3
+  replicas: 1
   selector:
     matchLabels:
       app: cockroachdb
@@ -382,7 +384,9 @@ spec:
         image: cockroachdb/cockroach:v23.2.0
         ports:
         - containerPort: 26257
+          name: grpc
         - containerPort: 8080
+          name: http
 
         livenessProbe:
           httpGet:
@@ -424,7 +428,7 @@ spec:
             --advertise-host=$(POD_NAME).cockroachdb-shard-eu-west1 \
             --http-addr=0.0.0.0 \
             --locality=region=eu-west1 \
-            --join=cockroachdb-shard-eu-west1-0.cockroachdb-shard-eu-west1,cockroachdb-shard-eu-west1-1.cockroachdb-shard-eu-west1,cockroachdb-shard-eu-west1-2.cockroachdb-shard-eu-west1 \
+            --join=cockroachdb-shard-eu-west1-0.cockroachdb-shard-eu-west1 \
             --cache=25% \
             --max-sql-memory=25% \
             --store=/cockroach/cockroach-data

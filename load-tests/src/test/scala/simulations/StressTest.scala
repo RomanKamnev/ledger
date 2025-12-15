@@ -33,7 +33,7 @@ class StressTest extends Simulation {
     .check(status.in(200, 202, 429, 503))
 
   val balanceQuery = http("Query Balance")
-    .get("/api/v1/balance/${session => UUID.randomUUID().toString}")
+    .get(session => s"/api/v1/balance/${UUID.randomUUID().toString}")
     .check(status.in(200, 404))
 
   val metricsCheck = http("Metrics Check")

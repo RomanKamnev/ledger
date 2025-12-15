@@ -8,7 +8,8 @@ BLUE='\033[0;34m'
 NC='\033[0m'
 
 # Configuration
-PROMETHEUS_URL="${PROMETHEUS_URL:-http://$(minikube ip):30114}"
+MINIKUBE_IP=${MINIKUBE_IP:-$(minikube ip 2>/dev/null || echo "192.168.49.2")}
+PROMETHEUS_URL="${PROMETHEUS_URL:-http://${MINIKUBE_IP}:30114}"
 OUTPUT_DIR="${OUTPUT_DIR:-./metrics-reports}"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 REPORT_FILE="$OUTPUT_DIR/metrics_${TIMESTAMP}.txt"
@@ -38,7 +39,21 @@ query_prometheus() {
 query_prometheus_range() {
     local query="$1"
     local duration="$2"
-    local result=$(curl -s "${PROMETHEUS_URL}/api/v1/query_range?query=${query}&start=$(date -d "$duration ago" +%s)&end=$(date +%s)&step=15s" | jq -r '.data.result')
+
+    # Convert duration to seconds (simple parser for m/h suffixes)
+    local seconds=300  # default 5 minutes
+    if [[ "$duration" =~ ^([0-9]+)m$ ]]; then
+        seconds=$((${BASH_REMATCH[1]} * 60))
+    elif [[ "$duration" =~ ^([0-9]+)h$ ]]; then
+        seconds=$((${BASH_REMATCH[1]} * 3600))
+    elif [[ "$duration" =~ ^([0-9]+)s$ ]]; then
+        seconds=${BASH_REMATCH[1]}
+    fi
+
+    local end_time=$(date +%s)
+    local start_time=$((end_time - seconds))
+
+    local result=$(curl -s "${PROMETHEUS_URL}/api/v1/query_range?query=${query}&start=${start_time}&end=${end_time}&step=15s" | jq -r '.data.result')
     echo "$result"
 }
 
@@ -49,19 +64,51 @@ format_metric() {
 }
 
 extract_value() {
-    echo "$1" | jq -r '.[0].value[1] // "N/A"'
+    echo "$1" | jq -r 'if length > 0 and (.[0].value[1] != null) then .[0].value[1] else "N/A" end'
+}
+
+extract_numeric() {
+    echo "$1" | jq -r 'if length > 0 and (.[0].value[1] != null) then try (.[0].value[1] | tonumber) catch "N/A" else "N/A" end'
+}
+
+bytes_to_mb() {
+    local value=$(extract_numeric "$1")
+    if [[ "$value" == "N/A" ]]; then
+        echo "N/A"
+    else
+        awk -v val="$value" 'BEGIN { printf "%.0f", val / (1024 * 1024) }'
+    fi
+}
+
+seconds_to_ms() {
+    local value=$(extract_numeric "$1")
+    if [[ "$value" == "N/A" ]]; then
+        echo "N/A"
+    else
+        awk -v val="$value" 'BEGIN { printf "%.0f", val * 1000 }'
+    fi
+}
+
+ratio_to_percent() {
+    local numerator="$1"
+    local denominator="$2"
+    if [[ "$numerator" == "N/A" || "$denominator" == "N/A" || "$denominator" == "0" ]]; then
+        echo "N/A"
+    else
+        awk -v num="$numerator" -v den="$denominator" 'BEGIN { printf "%.0f", (num / den) * 100 }'
+    fi
 }
 
 extract_max() {
-    echo "$1" | jq -r '[.[] | .value[1] | tonumber] | max // "N/A"'
+    echo "$1" | jq -r 'if length > 0 then [.[] | .value[1] | tonumber? // 0] | max else "N/A" end'
 }
 
 extract_avg() {
-    echo "$1" | jq -r '[.[] | .value[1] | tonumber] | add / length // "N/A"'
+    echo "$1" | jq -r 'if length > 0 then ([.[] | .value[1] | tonumber? // 0] | add / length) else "N/A" end'
 }
 
 extract_p95() {
-    echo "$1" | jq -r '[.[] | .value[1] | tonumber] | sort | .[(.| length * 0.95 | floor)] // "N/A"'
+    echo "$1" | jq -r 'if length > 0 then ([.[] | .value[1] | tonumber? // 0] | sort | .[(.| length * 0.95 | floor)]) else "N/A" end'
 }
 
 collect_metrics() {
@@ -87,14 +134,17 @@ collect_metrics() {
     heap_max=$(query_prometheus 'jvm_memory_max_bytes{area="heap"}')
     heap_committed=$(query_prometheus 'jvm_memory_committed_bytes{area="heap"}')
 
-    format_metric "Heap Used (MB)" "$(echo "$heap_used" | jq -r '.[0].value[1] | tonumber / 1024 / 1024 | floor')"
-    format_metric "Heap Max (MB)" "$(echo "$heap_max" | jq -r '.[0].value[1] | tonumber / 1024 / 1024 | floor')"
-    format_metric "Heap Committed (MB)" "$(echo "$heap_committed" | jq -r '.[0].value[1] | tonumber / 1024 / 1024 | floor')"
-    format_metric "Heap Utilization (%)" "$(echo "$heap_used $heap_max" | jq -r --slurp '(.[0][0].value[1] | tonumber) / (.[1][0].value[1] | tonumber) * 100 | floor')"
+    heap_used_value=$(extract_numeric "$heap_used")
+    heap_max_value=$(extract_numeric "$heap_max")
+
+    format_metric "Heap Used (MB)" "$(bytes_to_mb "$heap_used")"
+    format_metric "Heap Max (MB)" "$(bytes_to_mb "$heap_max")"
+    format_metric "Heap Committed (MB)" "$(bytes_to_mb "$heap_committed")"
+    format_metric "Heap Utilization (%)" "$(ratio_to_percent "$heap_used_value" "$heap_max_value")"
 
     # Non-heap memory
     nonheap_used=$(query_prometheus 'jvm_memory_used_bytes{area="nonheap"}')
-    format_metric "Non-Heap Used (MB)" "$(echo "$nonheap_used" | jq -r '.[0].value[1] | tonumber / 1024 / 1024 | floor')"
+    format_metric "Non-Heap Used (MB)" "$(bytes_to_mb "$nonheap_used")"
 
     echo ""
     echo "=============================================="
@@ -117,8 +167,8 @@ collect_metrics() {
     alloc_rate=$(query_prometheus 'rate(jvm_gc_memory_allocated_bytes_total[5m])')
     promo_rate=$(query_prometheus 'rate(jvm_gc_memory_promoted_bytes_total[5m])')
 
-    format_metric "Memory Allocation Rate (MB/s)" "$(echo "$alloc_rate" | jq -r '.[0].value[1] | tonumber / 1024 / 1024 | floor')"
-    format_metric "Memory Promotion Rate (MB/s)" "$(echo "$promo_rate" | jq -r '.[0].value[1] | tonumber / 1024 / 1024 | floor')"
+    format_metric "Memory Allocation Rate (MB/s)" "$(bytes_to_mb "$alloc_rate")"
+    format_metric "Memory Promotion Rate (MB/s)" "$(bytes_to_mb "$promo_rate")"
 
     echo ""
     echo "=============================================="
@@ -148,17 +198,24 @@ collect_metrics() {
     latency_p99=$(query_prometheus 'histogram_quantile(0.99, rate(http_server_requests_seconds_bucket[5m]))')
     latency_max_range=$(query_prometheus_range 'histogram_quantile(1.0, rate(http_server_requests_seconds_bucket[1m]))' "$duration")
 
-    format_metric "Latency p50 (ms)" "$(echo "$latency_p50" | jq -r '.[0].value[1] | tonumber * 1000 | floor')"
-    format_metric "Latency p95 (ms)" "$(echo "$latency_p95" | jq -r '.[0].value[1] | tonumber * 1000 | floor')"
-    format_metric "Latency p99 (ms)" "$(echo "$latency_p99" | jq -r '.[0].value[1] | tonumber * 1000 | floor')"
-    format_metric "Latency Max (ms)" "$(extract_max "$latency_max_range" | awk '{printf "%.0f", $1 * 1000}')"
+    format_metric "Latency p50 (ms)" "$(seconds_to_ms "$latency_p50")"
+    format_metric "Latency p95 (ms)" "$(seconds_to_ms "$latency_p95")"
+    format_metric "Latency p99 (ms)" "$(seconds_to_ms "$latency_p99")"
+    latency_max_value=$(extract_max "$latency_max_range")
+    if [[ "$latency_max_value" == "N/A" ]]; then
+        format_metric "Latency Max (ms)" "N/A"
+    else
+        format_metric "Latency Max (ms)" "$(awk -v val="$latency_max_value" 'BEGIN { printf "%.0f", val * 1000 }')"
+    fi
 
     # Error rate
     error_rate=$(query_prometheus 'rate(http_server_requests_seconds_count{status=~"5.."}[5m])')
     total_rate=$(query_prometheus 'rate(http_server_requests_seconds_count[5m])')
 
-    format_metric "Error Rate (errors/sec)" "$(extract_value "$error_rate")"
-    format_metric "Error Percentage (%)" "$(echo "$error_rate $total_rate" | jq -r --slurp 'if (.[1][0].value[1] | tonumber) > 0 then ((.[0][0].value[1] | tonumber) / (.[1][0].value[1] | tonumber) * 100 | floor) else 0 end')"
+    error_rate_value=$(extract_numeric "$error_rate")
+    total_rate_value=$(extract_numeric "$total_rate")
+    format_metric "Error Rate (errors/sec)" "$error_rate_value"
+    format_metric "Error Percentage (%)" "$(ratio_to_percent "$error_rate_value" "$total_rate_value")"
 
     echo ""
     echo "=============================================="
@@ -187,9 +244,20 @@ collect_metrics() {
     format_metric "Total Connections" "$(extract_value "$pool_total")"
     format_metric "Max Pool Size" "$(extract_value "$pool_max")"
     format_metric "Min Pool Size" "$(extract_value "$pool_min")"
-    format_metric "Pool Utilization (%)" "$(echo "$pool_active $pool_max" | jq -r --slurp 'if (.[1][0].value[1] | tonumber) > 0 then ((.[0][0].value[1] | tonumber) / (.[1][0].value[1] | tonumber) * 100 | floor) else 0 end')"
-    format_metric "Connection Wait Max (ms)" "$(echo "$pool_wait_max" | awk '{printf "%.0f", $1 * 1000}')"
-    format_metric "Connection Wait Avg (ms)" "$(echo "$pool_wait_avg" | awk '{printf "%.0f", $1 * 1000}')"
+    pool_active_value=$(extract_numeric "$pool_active")
+    pool_max_value=$(extract_numeric "$pool_max")
+    format_metric "Pool Utilization (%)" "$(ratio_to_percent "$pool_active_value" "$pool_max_value")"
+    if [[ "$pool_wait_max" == "N/A" ]]; then
+        format_metric "Connection Wait Max (ms)" "N/A"
+    else
+        format_metric "Connection Wait Max (ms)" "$(awk -v val="$pool_wait_max" 'BEGIN { printf "%.0f", val * 1000 }')"
+    fi
+
+    if [[ "$pool_wait_avg" == "N/A" ]]; then
+        format_metric "Connection Wait Avg (ms)" "N/A"
+    else
+        format_metric "Connection Wait Avg (ms)" "$(awk -v val="$pool_wait_avg" 'BEGIN { printf "%.0f", val * 1000 }')"
+    fi
     format_metric "Connection Timeouts" "$(extract_value "$pool_timeout")"
 
     echo ""
@@ -200,8 +268,10 @@ collect_metrics() {
     system_cpu=$(query_prometheus 'system_cpu_usage')
     process_cpu=$(query_prometheus 'process_cpu_usage')
 
-    format_metric "System CPU Usage (%)" "$(echo "$system_cpu" | jq -r '.[0].value[1] | tonumber * 100 | floor')"
-    format_metric "Process CPU Usage (%)" "$(echo "$process_cpu" | jq -r '.[0].value[1] | tonumber * 100 | floor')"
+    system_cpu_value=$(extract_numeric "$system_cpu")
+    process_cpu_value=$(extract_numeric "$process_cpu")
+    format_metric "System CPU Usage (%)" "$(ratio_to_percent "$system_cpu_value" 1)"
+    format_metric "Process CPU Usage (%)" "$(ratio_to_percent "$process_cpu_value" 1)"
 
     echo ""
     echo "=============================================="
@@ -227,7 +297,8 @@ collect_metrics() {
     if [ "$(echo "$cb_calls" | jq -r 'length')" != "0" ]; then
         format_metric "Circuit Breaker Calls" "$(extract_value "$cb_calls")"
         format_metric "Circuit Breaker State" "$(extract_value "$cb_state")"
-        format_metric "Circuit Breaker Failure Rate (%)" "$(echo "$cb_failure_rate" | jq -r '.[0].value[1] | tonumber * 100 | floor')"
+        cb_failure_value=$(extract_numeric "$cb_failure_rate")
+        format_metric "Circuit Breaker Failure Rate (%)" "$(ratio_to_percent "$cb_failure_value" 1)"
     else
         format_metric "Circuit Breaker" "Not configured"
     fi
@@ -239,7 +310,14 @@ collect_metrics() {
     if [ "$(echo "$bulkhead_available" | jq -r 'length')" != "0" ]; then
         format_metric "Bulkhead Available Permits" "$(extract_value "$bulkhead_available")"
         format_metric "Bulkhead Max Permits" "$(extract_value "$bulkhead_max")"
-        format_metric "Bulkhead Utilization (%)" "$(echo "$bulkhead_available $bulkhead_max" | jq -r --slurp 'if (.[1][0].value[1] | tonumber) > 0 then (100 - ((.[0][0].value[1] | tonumber) / (.[1][0].value[1] | tonumber) * 100)) | floor else 0 end')"
+        bulkhead_available_value=$(extract_numeric "$bulkhead_available")
+        bulkhead_max_value=$(extract_numeric "$bulkhead_max")
+        if [[ "$bulkhead_available_value" == "N/A" || "$bulkhead_max_value" == "N/A" || "$bulkhead_max_value" == "0" ]]; then
+            format_metric "Bulkhead Utilization (%)" "N/A"
+        else
+            bulkhead_utilization=$(awk -v avail="$bulkhead_available_value" -v max="$bulkhead_max_value" 'BEGIN { printf "%.0f", (1 - (avail / max)) * 100 }')
+            format_metric "Bulkhead Utilization (%)" "$bulkhead_utilization"
+        fi
     else
         format_metric "Bulkhead" "Not configured"
     fi
@@ -269,7 +347,12 @@ collect_metrics() {
 
     uptime=$(query_prometheus 'process_uptime_seconds')
 
-    format_metric "Application Uptime (hours)" "$(echo "$uptime" | jq -r '.[0].value[1] | tonumber / 3600 | floor')"
+    uptime_value=$(extract_numeric "$uptime")
+    if [[ "$uptime_value" == "N/A" ]]; then
+        format_metric "Application Uptime (hours)" "N/A"
+    else
+        format_metric "Application Uptime (hours)" "$(awk -v val="$uptime_value" 'BEGIN { printf "%.0f", val / 3600 }')"
+    fi
 
     echo ""
     echo "=============================================="

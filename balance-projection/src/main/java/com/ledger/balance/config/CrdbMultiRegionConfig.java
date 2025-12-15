@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
@@ -20,6 +21,7 @@ import java.util.Map;
  * Uses follower reads when consistency is not critical.
  */
 @Configuration
+@Profile("crdb-multi-region")
 @Slf4j
 public class CrdbMultiRegionConfig {
 

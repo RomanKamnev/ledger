@@ -1,0 +1,120 @@
+==============================================
+METRICS REPORT FOR LLM ANALYSIS
+==============================================
+Timestamp: Ср 10 дек 2025 07:47:15 +04
+Collection Period: 1m
+
+==============================================
+1. JVM MEMORY METRICS
+==============================================
+  Heap Used (MB)                                    : N/A
+  Heap Max (MB)                                     : N/A
+  Heap Committed (MB)                               : N/A
+  Heap Utilization (%)                              : N/A
+  Non-Heap Used (MB)                                : N/A
+
+==============================================
+2. GARBAGE COLLECTION METRICS
+==============================================
+  GC Pause Max (seconds)                            : 
+  GC Pause Avg (seconds)                            : 
+  GC Rate (pauses/sec)                              : 
+  Memory Allocation Rate (MB/s)                     : 0
+  Memory Promotion Rate (MB/s)                      : 0
+
+==============================================
+3. THREAD METRICS
+==============================================
+  Live Threads                                      : 26
+  Daemon Threads                                    : 22
+  Peak Threads                                      : 26
+
+==============================================
+4. HTTP REQUEST METRICS
+==============================================
+  Request Rate (req/sec)                            : 
+  Latency p50 (ms)                                  : 0
+  Latency p95 (ms)                                  : 0
+  Latency p99 (ms)                                  : 0
+  Latency Max (ms)                                  : 0
+  Error Rate (errors/sec)                           : 
+  Error Percentage (%)                              : -nan
+
+==============================================
+5. DATABASE CONNECTION POOL METRICS
+==============================================
+  Active Connections                                : 0
+  Idle Connections                                  : 5
+  Pending Connections                               : 0
+  Total Connections                                 : 5
+  Max Pool Size                                     : 20
+  Min Pool Size                                     : 5
+  Pool Utilization (%)                              : 0
+  Connection Wait Max (ms)                          : N/A
+  Connection Wait Avg (ms)                          : N/A
+  Connection Timeouts                               : 0
+
+==============================================
+6. CPU METRICS
+==============================================
+  System CPU Usage (%)                              : 1
+  Process CPU Usage (%)                             : 1
+
+==============================================
+7. KAFKA CONSUMER METRICS
+==============================================
+  Consumer Lag (records)                            : N/A
+  Consumer Lag Max (records)                        : N/A
+
+==============================================
+8. RESILIENCE4J METRICS (if available)
+==============================================
+  Circuit Breaker Calls                             : 0
+  Circuit Breaker State                             : 0
+  Circuit Breaker Failure Rate (%)                  : -100
+  Bulkhead Available Permits                        : 10
+  Bulkhead Max Permits                              : 10
+  Bulkhead Utilization (%)                          : 0
+  Rate Limiter Available Permits                    : 100
+  Retry                                             : Not configured
+
+==============================================
+9. SYSTEM RESOURCES
+==============================================
+  Application Uptime (hours)                        : 9
+
+==============================================
+10. OPTIMIZATION RECOMMENDATIONS CONTEXT
+==============================================
+
+Current JVM Configuration:
+  - Heap: -Xms512m -Xmx1024m
+  - GC: G1GC
+  - JFR: Enabled (profile settings)
+
+Current HikariCP Configuration (default):
+  - maximumPoolSize: 10
+  - minimumIdle: 10
+  - connectionTimeout: 30000ms
+  - idleTimeout: 600000ms
+  - maxLifetime: 1800000ms
+
+Questions for LLM Optimization:
+  1. Based on heap utilization and GC metrics, should we adjust -Xmx/-Xms?
+  2. Are GC pause times acceptable? Should we tune G1GC parameters?
+  3. Is the connection pool sized correctly? Check utilization vs wait times
+  4. Should we enable Resilience4j bulkhead/circuit breaker?
+  5. Are there timeout issues? Check p95/p99 latencies vs timeouts
+  6. Is memory promotion rate high? (indicates premature tenuring)
+  7. Should we adjust thread pool sizes based on live thread count?
+  8. Are we experiencing connection pool exhaustion? (pending > 0)
+
+==============================================
+END OF REPORT
+==============================================
+[0;32m[SUCCESS][0m Report saved to: /home/roman/MyDrive/ColabProjects/adversarial/ledger/metrics-reports/metrics_20251210_074715.txt
+
+[0;34m[INFO][0m To send this report to an LLM for optimization:
+[0;34m[INFO][0m   cat /home/roman/MyDrive/ColabProjects/adversarial/ledger/metrics-reports/metrics_20251210_074715.txt | pbcopy   # macOS
+[0;34m[INFO][0m   cat /home/roman/MyDrive/ColabProjects/adversarial/ledger/metrics-reports/metrics_20251210_074715.txt | xclip    # Linux
+

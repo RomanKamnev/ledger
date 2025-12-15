@@ -1,0 +1,45 @@
+==============================================
+METRICS REPORT FOR LLM ANALYSIS
+==============================================
+Timestamp: Ср 10 дек 2025 07:27:27 +04
+Collection Period: 1m
+
+==============================================
+1. JVM MEMORY METRICS
+==============================================
+  Heap Used (MB)                                    : 
+  Heap Max (MB)                                     : 
+  Heap Committed (MB)                               : 
+  Heap Utilization (%)                              : 
+  Non-Heap Used (MB)                                : 
+
+==============================================
+2. GARBAGE COLLECTION METRICS
+==============================================
+  GC Pause Max (seconds)                            : 
+  GC Pause Avg (seconds)                            : 
+  GC Rate (pauses/sec)                              : 
+  Memory Allocation Rate (MB/s)                     : 
+  Memory Promotion Rate (MB/s)                      : 
+
+==============================================
+3. THREAD METRICS
+==============================================
+  Live Threads                                      : 26
+  Daemon Threads                                    : 22
+  Peak Threads                                      : 26
+
+==============================================
+4. HTTP REQUEST METRICS
+==============================================
+  Request Rate (req/sec)                            : 
+  Latency p50 (ms)                                  : 
+  Latency p95 (ms)                                  : 
+  Latency p99 (ms)                                  : 
+  Latency Max (ms)                                  : 
+  Error Rate (errors/sec)                           : 
+  Error Percentage (%)                              : 
+
+==============================================
+5. DATABASE CONNECTION POOL METRICS
+==============================================
